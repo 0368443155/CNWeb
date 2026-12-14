@@ -1,0 +1,4 @@
+# Chặn thực thi mã PHP trong thư mục uploads (tăng bảo mật trên Apache / Laragon)
+<FilesMatch "\.(php|phtml|php[3-8]|phar)$">
+    Require all denied
+</FilesMatch>

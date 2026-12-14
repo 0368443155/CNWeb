@@ -1,0 +1,40 @@
+# Cấu hình cục bộ theo máy (không push lên Git để tránh xung đột DDEV vs Laragon)
+config/db.local.php
+.env
+.env.local
+
+# DDEV: chỉ giữ config.yaml cho người dùng DDEV, bỏ qua toàn bộ file sinh tự động
+.ddev/*
+!.ddev/config.yaml
+
+# File upload phát sinh khi chạy thử / làm bài (chỉ giữ cấu trúc thư mục và file mẫu sample_*)
+uploads/audio/*
+uploads/images/*
+uploads/speaking/*
+!uploads/**/.gitkeep
+!uploads/**/sample_*
+
+# File rác của hệ điều hành (Windows / macOS / Linux)
+.DS_Store
+Thumbs.db
+desktop.ini
+ehthumbs.db
+
+# Thư mục IDE / Editor
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+
+# Log và file tạm
+*.log
+error_log
+php_errors.log
+*.tmp
+*.bak
+*.swp
+*~
+
+# Thư viện ngoài (nếu sau này có dùng Composer / npm)
+vendor/
+node_modules/
