@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- * Kết nối CSDL nhom1 bằng PDO và cấu hình đường dẫn dùng chung.
+ * Kết nối CSDL nhom1 bằng MySQLi và cấu hình đường dẫn dùng chung.
  *
  * Tự động tương thích với cả 2 môi trường:
  * - DDEV (Linux/Docker): host = db, user = db, pass = db, dbname = nhom1
@@ -90,25 +90,20 @@ if (!function_exists('app_url')) {
     }
 }
 
-$dsn = sprintf(
-    'mysql:host=%s;port=%s;dbname=%s;charset=%s',
-    $dbConfig['host'],
-    $dbConfig['port'],
-    $dbConfig['dbname'],
-    $dbConfig['charset']
-);
+mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 
 try {
-    $pdo = new PDO($dsn, $dbConfig['user'], $dbConfig['pass'], [
-        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-        PDO::ATTR_EMULATE_PREPARES => false,
-    ]);
-    $pdo->exec("SET time_zone = '+07:00'");
-} catch (PDOException $e) {
+    $conn = new mysqli(
+        $dbConfig['host'],
+        $dbConfig['user'],
+        $dbConfig['pass'],
+        $dbConfig['dbname'],
+        (int) $dbConfig['port']
+    );
+    $conn->set_charset($dbConfig['charset']);
+    $conn->query("SET time_zone = '+07:00'");
+} catch (mysqli_sql_exception $e){
     http_response_code(500);
-    echo 'Không thể kết nối CSDL "' . htmlspecialchars($dbConfig['dbname'], ENT_QUOTES, 'UTF-8') . '". '
-        . 'Hãy kiểm tra MySQL/MariaDB đã chạy và đã import file nhom1.sql chưa. '
-        . 'Chi tiết: ' . htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8');
+    echo 'Không thể kết nối CSDL: ' . htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8');
     exit;
 }

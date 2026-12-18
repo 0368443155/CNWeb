@@ -4,8 +4,8 @@ declare(strict_types=1);
 require_once __DIR__ . '/config/db.php';
 
 $envName = getenv('IS_DDEV_PROJECT') === 'true' ? 'DDEV (Docker)' : 'Local / Laragon';
-$dbVersion = (string) $pdo->query('SELECT VERSION()')->fetchColumn();
-$tableCount = (int) $pdo->query('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()')->fetchColumn();
+$dbVersion = (string) $conn->query('SELECT VERSION()')->fetch_row()[0];
+$tableCount = (int) $conn->query('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()')->fetch_row()[0];
 ?>
 <!DOCTYPE html>
 <html lang="vi">
