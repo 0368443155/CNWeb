@@ -15,6 +15,11 @@
         return is_string($value) ? trim($value) : '';
     }
 
+    function get_str(string $key): string{
+        $value = $_GET[$key] ?? '';
+        return is_string($value) ? trim($value) : '';
+    }
+
     function old(string $key, string $default = ''): string{
         if(isset($_POST[$key])){
             $value = post_str($key);
