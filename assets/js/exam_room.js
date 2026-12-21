@@ -1,4 +1,3 @@
-// 1. Đồng hồ đếm ngược, hết giờ tự động nộp bài
 var dongHo = document.getElementById('dong-ho');
 var formNopBai = document.getElementById('form-nop-bai');
 
@@ -36,7 +35,6 @@ if (dongHo) {
   }, 1000);
 }
 
-// 2. Giới hạn tối đa 2 lượt nghe cho phần Nghe
 var btnPhatNghe = document.getElementById('btn-phat-nghe');
 var audioNghe = document.getElementById('audio-nghe');
 var trangThaiNghe = document.getElementById('trang-thai-nghe');
@@ -72,7 +70,6 @@ if (btnPhatNghe && audioNghe && trangThaiNghe) {
   };
 }
 
-// 3. Đếm số từ phần Viết
 var oViet = document.getElementById('o-viet');
 var demTu = document.getElementById('dem-tu');
 
@@ -93,7 +90,6 @@ if (oViet && demTu) {
   capNhatSoTu();
 }
 
-// 4. Ghi âm trực tiếp bằng micro cho phần Nói
 var btnGhiAm = document.getElementById('btn-ghi-am');
 var btnDung = document.getElementById('btn-dung');
 var trangThaiGhi = document.getElementById('trang-thai-ghi');
@@ -112,7 +108,6 @@ if (btnGhiAm && btnDung && trangThaiGhi) {
     }
 
     try {
-      // Xin quyền sử dụng micro
       streamMicro = await navigator.mediaDevices.getUserMedia({ audio: true });
       doanAmThanh = [];
       mediaRecorder = new MediaRecorder(streamMicro);
@@ -124,14 +119,12 @@ if (btnGhiAm && btnDung && trangThaiGhi) {
       };
 
       mediaRecorder.onstop = function () {
-        // Tắt micro sau khi dừng
         streamMicro.getTracks().forEach(function (t) { t.stop(); });
 
         var blob = new Blob(doanAmThanh, { type: 'audio/webm' });
         ngheLai.src = URL.createObjectURL(blob);
         ngheLai.style.display = 'block';
 
-        // Gắn file vừa ghi âm vào ô input file để gửi lên PHP
         var dt = new DataTransfer();
         dt.items.add(new File([blob], 'ghi_am.webm', { type: 'audio/webm' }));
         fileNoi.files = dt.files;
