@@ -2,26 +2,13 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/auth.php';
-
 require_role('student');
 
 $userId = (int) $_SESSION['user_id'];
-$submissionId = isset($_GET['submission_id']) ? (int) $_GET['submission_id'] : 0;
+$submissionId = (int) ($_GET['submission_id'] ?? 0);
 
-if ($submissionId <= 0) {
-    set_flash('error', 'Thiếu mã bài làm.');
-    redirect('index.php');
-}
-
-// Lấy thông tin bài nộp của chính thí sinh
-$sql = "SELECT s.*,
-               r.exam_code,
-               r.session_id,
-               es.session_name,
-               es.room_name,
-               e.id AS exam_id,
-               e.title AS exam_title,
-               e.duration_minutes
+$sql = "SELECT s.*, r.exam_code, r.session_id,
+               es.session_name, es.room_name, e.id AS exam_id, e.title AS exam_title
         FROM submissions s
         JOIN registrations r ON r.id = s.registration_id
         JOIN exam_sessions es ON es.id = r.session_id
@@ -30,227 +17,144 @@ $sql = "SELECT s.*,
 $stmt = mysqli_prepare($conn, $sql);
 mysqli_stmt_bind_param($stmt, 'ii', $submissionId, $userId);
 mysqli_stmt_execute($stmt);
-$sub = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt));
+$ketQua = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt));
 
-if ($sub === null) {
-    set_flash('error', 'Không tìm thấy bài thi của bạn.');
+if ($ketQua === null) {
+    set_flash('error', 'Không tìm thấy kết quả bài thi.');
     redirect('index.php');
 }
 
-if ($sub['status'] !== 'submitted') {
-    redirect('student/exam_room.php?session_id=' . (int) $sub['session_id']);
+if ($ketQua['status'] !== 'submitted') {
+    redirect('student/exam_room.php?session_id=' . (int) $ketQua['session_id']);
 }
 
-$examId = (int) $sub['exam_id'];
-
-// Thống kê số câu đúng / tổng điểm của phần Nghe và Đọc
-$skillSummary = [
-    'listening' => ['total_q' => 0, 'correct_q' => 0, 'max_points' => 0.0],
-    'reading' => ['total_q' => 0, 'correct_q' => 0, 'max_points' => 0.0],
-];
-$sqlObj = "SELECT q.skill,
-                  COUNT(*) AS total_q,
-                  SUM(CASE WHEN qo.is_correct = 1 THEN 1 ELSE 0 END) AS correct_q,
-                  COALESCE(SUM(eq.points), 0) AS max_points
-           FROM exam_questions eq
-           JOIN questions q ON q.id = eq.question_id
-           LEFT JOIN submission_answers sa ON sa.submission_id = ? AND sa.question_id = q.id
-           LEFT JOIN question_options qo ON qo.id = sa.option_id AND qo.question_id = q.id
-           WHERE eq.exam_id = ? AND q.skill IN ('listening', 'reading')
-           GROUP BY q.skill";
-$stmtObj = mysqli_prepare($conn, $sqlObj);
-mysqli_stmt_bind_param($stmtObj, 'ii', $submissionId, $examId);
-mysqli_stmt_execute($stmtObj);
-$resObj = mysqli_stmt_get_result($stmtObj);
-while ($row = mysqli_fetch_assoc($resObj)) {
-    $skill = (string) $row['skill'];
-    if (isset($skillSummary[$skill])) {
-        $skillSummary[$skill] = [
-            'total_q' => (int) $row['total_q'],
-            'correct_q' => (int) $row['correct_q'],
-            'max_points' => (float) $row['max_points'],
-        ];
-    }
+// Lấy điểm chấm Viết và Nói (nếu giảng viên đã chấm)
+$diemTuLuan = [];
+$sqlGrade = 'SELECT g.*, u.full_name AS ten_gv
+             FROM grades g
+             JOIN users u ON u.id = g.grader_id
+             WHERE g.submission_id = ?';
+$stmtGrade = mysqli_prepare($conn, $sqlGrade);
+mysqli_stmt_bind_param($stmtGrade, 'i', $submissionId);
+mysqli_stmt_execute($stmtGrade);
+$resGrade = mysqli_stmt_get_result($stmtGrade);
+while ($g = mysqli_fetch_assoc($resGrade)) {
+    $diemTuLuan[$g['skill']] = $g;
 }
 
-// Lấy điểm chấm Viết và Nói từ bảng grades
-$gradesBySkill = [];
-$sqlGrades = "SELECT g.*, u.full_name AS grader_name
-              FROM grades g
-              JOIN users u ON u.id = g.grader_id
-              WHERE g.submission_id = ?";
-$stmtGrades = mysqli_prepare($conn, $sqlGrades);
-mysqli_stmt_bind_param($stmtGrades, 'i', $submissionId);
-mysqli_stmt_execute($stmtGrades);
-$resGrades = mysqli_stmt_get_result($stmtGrades);
-while ($g = mysqli_fetch_assoc($resGrades)) {
-    $gradesBySkill[(string) $g['skill']] = $g;
-}
-
-// Lấy bài làm Viết và Nói đã nộp để thí sinh xem lại
-$subjectiveAnswers = ['writing' => [], 'speaking' => []];
-$sqlSubj = "SELECT q.id, q.skill, q.content, q.min_words, sa.text_answer, sa.word_count, sa.audio_path
+// Lấy lại bài Viết và bài Nói đã nộp
+$sqlSubj = "SELECT q.skill, q.content, sa.text_answer, sa.word_count, sa.audio_path
             FROM exam_questions eq
             JOIN questions q ON q.id = eq.question_id
             LEFT JOIN submission_answers sa ON sa.submission_id = ? AND sa.question_id = q.id
             WHERE eq.exam_id = ? AND q.skill IN ('writing', 'speaking')
             ORDER BY eq.question_order ASC";
 $stmtSubj = mysqli_prepare($conn, $sqlSubj);
+$examId = (int) $ketQua['exam_id'];
 mysqli_stmt_bind_param($stmtSubj, 'ii', $submissionId, $examId);
 mysqli_stmt_execute($stmtSubj);
-$resSubj = mysqli_stmt_get_result($stmtSubj);
-while ($row = mysqli_fetch_assoc($resSubj)) {
-    $subjectiveAnswers[(string) $row['skill']][] = $row;
-}
+$baiTuLuan = mysqli_fetch_all(mysqli_stmt_get_result($stmtSubj), MYSQLI_ASSOC);
 
-$pageTitle = 'Kết quả bài thi - ' . $sub['exam_title'];
+$pageTitle = 'Kết quả bài thi';
 require __DIR__ . '/../includes/header.php';
 ?>
 
-<section class="hero">
-    <h1>Kết quả bài thi: <?= e($sub['exam_title']) ?></h1>
+<div class="card">
+    <h2>Kết quả bài thi: <?= e($ketQua['exam_title']) ?></h2>
     <p>
-        Ca thi: <strong><?= e($sub['session_name']) ?></strong> |
-        Phòng: <strong><?= e($sub['room_name']) ?></strong> |
-        Mã dự thi: <strong><?= e($sub['exam_code']) ?></strong>
+        Ca thi: <strong><?= e($ketQua['session_name']) ?></strong> |
+        Phòng: <strong><?= e($ketQua['room_name']) ?></strong> |
+        SBD: <strong><?= e($ketQua['exam_code']) ?></strong>
     </p>
-    <p style="margin-bottom: 0;" class="meta">
-        Vào thi: <?= e(format_datetime_vn($sub['started_at'])) ?> |
-        Nộp bài: <?= e(format_datetime_vn($sub['submitted_at'])) ?>
+    <p class="ghi-chu">
+        Vào thi: <?= date('d/m/Y H:i', strtotime($ketQua['started_at'])) ?> |
+        Nộp bài: <?= date('d/m/Y H:i', strtotime($ketQua['submitted_at'])) ?>
     </p>
-</section>
 
-<section class="section">
-    <h2 class="section-title">Bảng điểm 4 kỹ năng</h2>
-    <div class="grid-4">
-        <div class="stat-card">
-            <p class="stat-label">Nghe (Listening)</p>
-            <p class="stat-value">
-                <?= e(number_format((float) ($sub['listening_score'] ?? 0), 2)) ?>
-                <span class="meta">/ <?= e(number_format($skillSummary['listening']['max_points'], 2)) ?></span>
-            </p>
-            <p class="meta">Đúng <?= $skillSummary['listening']['correct_q'] ?>/<?= $skillSummary['listening']['total_q'] ?> câu</p>
-        </div>
+    <table class="bang">
+        <thead>
+            <tr>
+                <th>Kỹ năng</th>
+                <th>Điểm</th>
+                <th>Ghi chú</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td>Nghe (Listening)</td>
+                <td><strong><?= e($ketQua['listening_score'] ?? '0.00') ?> / 10</strong></td>
+                <td>Chấm tự động</td>
+            </tr>
+            <tr>
+                <td>Đọc (Reading)</td>
+                <td><strong><?= e($ketQua['reading_score'] ?? '0.00') ?> / 10</strong></td>
+                <td>Chấm tự động</td>
+            </tr>
+            <tr>
+                <td>Viết (Writing)</td>
+                <td>
+                    <?php if (isset($diemTuLuan['writing'])): ?>
+                        <strong><?= e($diemTuLuan['writing']['total_score']) ?> / 10</strong>
+                    <?php else: ?>
+                        Chờ chấm
+                    <?php endif; ?>
+                </td>
+                <td>
+                    <?php if (isset($diemTuLuan['writing'])): ?>
+                        <?php $w = $diemTuLuan['writing']; ?>
+                        Hoàn thành: <?= e($w['score_task']) ?> | Tổ chức: <?= e($w['score_organization']) ?> |
+                        Từ vựng: <?= e($w['score_vocabulary']) ?> | Ngữ pháp: <?= e($w['score_grammar']) ?><br>
+                        Nhận xét: <?= e($w['comment'] ?: 'Không có') ?>
+                    <?php else: ?>
+                        Đang chờ giảng viên chấm
+                    <?php endif; ?>
+                </td>
+            </tr>
+            <tr>
+                <td>Nói (Speaking)</td>
+                <td>
+                    <?php if (isset($diemTuLuan['speaking'])): ?>
+                        <strong><?= e($diemTuLuan['speaking']['total_score']) ?> / 10</strong>
+                    <?php else: ?>
+                        Chờ chấm
+                    <?php endif; ?>
+                </td>
+                <td>
+                    <?php if (isset($diemTuLuan['speaking'])): ?>
+                        <?php $sp = $diemTuLuan['speaking']; ?>
+                        Hoàn thành: <?= e($sp['score_task']) ?> | Tổ chức: <?= e($sp['score_organization']) ?> |
+                        Từ vựng: <?= e($sp['score_vocabulary']) ?> | Ngữ pháp: <?= e($sp['score_grammar']) ?><br>
+                        Nhận xét: <?= e($sp['comment'] ?: 'Không có') ?>
+                    <?php else: ?>
+                        Đang chờ giảng viên chấm
+                    <?php endif; ?>
+                </td>
+            </tr>
+        </tbody>
+    </table>
+</div>
 
-        <div class="stat-card">
-            <p class="stat-label">Đọc (Reading)</p>
-            <p class="stat-value">
-                <?= e(number_format((float) ($sub['reading_score'] ?? 0), 2)) ?>
-                <span class="meta">/ <?= e(number_format($skillSummary['reading']['max_points'], 2)) ?></span>
-            </p>
-            <p class="meta">Đúng <?= $skillSummary['reading']['correct_q'] ?>/<?= $skillSummary['reading']['total_q'] ?> câu</p>
-        </div>
-
-        <div class="stat-card">
-            <p class="stat-label">Viết (Writing)</p>
-            <?php if (isset($gradesBySkill['writing'])): ?>
-                <p class="stat-value"><?= e(number_format((float) $gradesBySkill['writing']['total_score'], 2)) ?> <span class="meta">/ 10.00</span></p>
-                <p class="meta">Đã chấm bởi <?= e($gradesBySkill['writing']['grader_name']) ?></p>
+<div class="card">
+    <h3>Bài Viết và Nói đã nộp</h3>
+    <?php foreach ($baiTuLuan as $item): ?>
+        <div class="box">
+            <p><strong>Đề bài (<?= $item['skill'] === 'writing' ? 'Viết' : 'Nói' ?>):</strong> <?= e($item['content']) ?></p>
+            <?php if ($item['skill'] === 'writing'): ?>
+                <p style="white-space: pre-wrap;"><?= e($item['text_answer'] ?: '(Chưa làm bài viết)') ?></p>
+                <p class="ghi-chu">Số từ: <?= (int) ($item['word_count'] ?? 0) ?></p>
             <?php else: ?>
-                <p class="stat-value" style="font-size: 1.15rem; color: #92400e;">Chờ chấm</p>
-                <p class="meta">Giảng viên sẽ chấm theo 4 tiêu chí</p>
-            <?php endif; ?>
-        </div>
-
-        <div class="stat-card">
-            <p class="stat-label">Nói (Speaking)</p>
-            <?php if (isset($gradesBySkill['speaking'])): ?>
-                <p class="stat-value"><?= e(number_format((float) $gradesBySkill['speaking']['total_score'], 2)) ?> <span class="meta">/ 10.00</span></p>
-                <p class="meta">Đã chấm bởi <?= e($gradesBySkill['speaking']['grader_name']) ?></p>
-            <?php else: ?>
-                <p class="stat-value" style="font-size: 1.15rem; color: #92400e;">Chờ chấm</p>
-                <p class="meta">Giảng viên sẽ chấm theo 4 tiêu chí</p>
-            <?php endif; ?>
-        </div>
-    </div>
-</section>
-
-<section class="section">
-    <h2 class="section-title">Chi tiết chấm điểm Viết và Nói</h2>
-    <div class="grid-2">
-        <?php foreach (['writing' => 'Kỹ năng Viết (Writing)', 'speaking' => 'Kỹ năng Nói (Speaking)'] as $skillKey => $skillLabel): ?>
-            <div class="card">
-                <h3><?= e($skillLabel) ?></h3>
-                <?php if (isset($gradesBySkill[$skillKey])): ?>
-                    <?php $g = $gradesBySkill[$skillKey]; ?>
-                    <table class="table">
-                        <tbody>
-                            <tr>
-                                <td>Hoàn thành yêu cầu (tối đa 2.5)</td>
-                                <td><strong><?= e($g['score_task']) ?></strong></td>
-                            </tr>
-                            <tr>
-                                <td>Tổ chức ý (tối đa 2.5)</td>
-                                <td><strong><?= e($g['score_organization']) ?></strong></td>
-                            </tr>
-                            <tr>
-                                <td>Từ vựng (tối đa 2.5)</td>
-                                <td><strong><?= e($g['score_vocabulary']) ?></strong></td>
-                            </tr>
-                            <tr>
-                                <td>Ngữ pháp (tối đa 2.5)</td>
-                                <td><strong><?= e($g['score_grammar']) ?></strong></td>
-                            </tr>
-                            <tr>
-                                <td><strong>Tổng điểm</strong></td>
-                                <td><strong><?= e($g['total_score']) ?> / 10.00</strong></td>
-                            </tr>
-                        </tbody>
-                    </table>
-                    <p style="margin-top: 10px;">
-                        <strong>Nhận xét của giảng viên:</strong><br>
-                        <?= e($g['comment'] ?: 'Không có nhận xét thêm.') ?>
-                    </p>
-                    <p class="meta">Chấm lúc: <?= e(format_datetime_vn($g['graded_at'])) ?></p>
-                <?php else: ?>
-                    <p class="notice">Bài thi kỹ năng này đang ở trạng thái <strong>Chờ giảng viên chấm</strong>.</p>
-                <?php endif; ?>
-            </div>
-        <?php endforeach; ?>
-    </div>
-</section>
-
-<section class="section">
-    <h2 class="section-title">Bài làm Viết và Nói đã nộp</h2>
-    <div class="card">
-        <h3>Bài Viết đã nộp</h3>
-        <?php if ($subjectiveAnswers['writing'] === []): ?>
-            <p class="meta">Không có câu hỏi Viết trong đề thi.</p>
-        <?php else: ?>
-            <?php foreach ($subjectiveAnswers['writing'] as $w): ?>
-                <p><strong>Đề bài:</strong> <?= e($w['content']) ?></p>
-                <?php if (trim((string) ($w['text_answer'] ?? '')) !== ''): ?>
-                    <div class="saved-essay"><?= e($w['text_answer']) ?></div>
-                    <p class="meta">Số từ đã lưu: <strong><?= (int) $w['word_count'] ?></strong></p>
-                <?php else: ?>
-                    <p class="meta">Bạn chưa nộp nội dung cho câu này.</p>
-                <?php endif; ?>
-            <?php endforeach; ?>
-        <?php endif; ?>
-    </div>
-
-    <div class="card">
-        <h3>Bài Nói đã nộp</h3>
-        <?php if ($subjectiveAnswers['speaking'] === []): ?>
-            <p class="meta">Không có câu hỏi Nói trong đề thi.</p>
-        <?php else: ?>
-            <?php foreach ($subjectiveAnswers['speaking'] as $sp): ?>
-                <p><strong>Đề bài:</strong> <?= e($sp['content']) ?></p>
-                <?php if (!empty($sp['audio_path'])): ?>
-                    <audio controls style="width: 100%; margin-top: 6px;">
-                        <source src="<?= e(app_url($sp['audio_path'])) ?>">
-                        Trình duyệt không hỗ trợ thẻ audio.
+                <?php if (!empty($item['audio_path'])): ?>
+                    <audio controls style="width: 100%;">
+                        <source src="<?= e(app_url($item['audio_path'])) ?>">
                     </audio>
                 <?php else: ?>
-                    <p class="meta">Bạn chưa nộp file ghi âm cho câu này.</p>
+                    <p class="ghi-chu">(Chưa nộp file ghi âm)</p>
                 <?php endif; ?>
-            <?php endforeach; ?>
-        <?php endif; ?>
-    </div>
-</section>
+            <?php endif; ?>
+        </div>
+    <?php endforeach; ?>
 
-<div class="actions-row">
-    <a href="<?= e(app_url('index.php')) ?>" class="btn">Quay lại Trang chủ</a>
+    <a class="btn" href="<?= e(app_url('index.php')) ?>">Quay lại Trang chủ</a>
 </div>
 
 <?php require __DIR__ . '/../includes/footer.php'; ?>

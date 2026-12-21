@@ -2,7 +2,6 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/auth.php';
-
 require_role('student');
 
 $userId = (int) $_SESSION['user_id'];
@@ -13,17 +12,10 @@ if ($sessionId <= 0) {
     redirect('index.php');
 }
 
-// 1. Kiểm tra thí sinh có được gán vào ca thi này không
-$sqlReg = "SELECT r.id AS registration_id,
-                  r.exam_code,
-                  es.id AS session_id,
-                  es.exam_id,
-                  es.session_name,
-                  es.room_name,
-                  es.start_time,
-                  es.end_time,
-                  e.title AS exam_title,
-                  e.duration_minutes
+// 1. Kiểm tra thí sinh có thuộc ca thi này không
+$sqlReg = "SELECT r.id AS registration_id, r.exam_code,
+                  es.id AS session_id, es.exam_id, es.session_name, es.room_name, es.start_time, es.end_time,
+                  e.title AS exam_title, e.duration_minutes
            FROM registrations r
            JOIN exam_sessions es ON es.id = r.session_id
            JOIN exams e ON e.id = es.exam_id
@@ -31,578 +23,372 @@ $sqlReg = "SELECT r.id AS registration_id,
 $stmtReg = mysqli_prepare($conn, $sqlReg);
 mysqli_stmt_bind_param($stmtReg, 'ii', $sessionId, $userId);
 mysqli_stmt_execute($stmtReg);
-$registration = mysqli_fetch_assoc(mysqli_stmt_get_result($stmtReg));
+$caThi = mysqli_fetch_assoc(mysqli_stmt_get_result($stmtReg));
 
-if ($registration === null) {
+if ($caThi === null) {
     set_flash('error', 'Bạn chưa được xếp vào ca thi này.');
     redirect('index.php');
 }
 
-$registrationId = (int) $registration['registration_id'];
-$examId = (int) $registration['exam_id'];
-$durationMinutes = (int) $registration['duration_minutes'];
-$startTs = strtotime((string) $registration['start_time']);
-$endTs = strtotime((string) $registration['end_time']);
-$nowTs = time();
+$regId = (int) $caThi['registration_id'];
+$examId = (int) $caThi['exam_id'];
+$thoiLuongPhut = (int) $caThi['duration_minutes'];
+$gioMo = strtotime($caThi['start_time']);
+$gioDong = strtotime($caThi['end_time']);
+$bayGio = time();
 
-// 2. Lấy hoặc tạo bài làm (submissions)
+// 2. Lấy hoặc tạo bản ghi bài làm trong bảng submissions
 $stmtSub = mysqli_prepare($conn, 'SELECT * FROM submissions WHERE registration_id = ?');
-mysqli_stmt_bind_param($stmtSub, 'i', $registrationId);
+mysqli_stmt_bind_param($stmtSub, 'i', $regId);
 mysqli_stmt_execute($stmtSub);
-$submission = mysqli_fetch_assoc(mysqli_stmt_get_result($stmtSub));
+$baiLam = mysqli_fetch_assoc(mysqli_stmt_get_result($stmtSub));
 
-if ($submission !== null && $submission['status'] === 'submitted') {
-    redirect('student/result.php?submission_id=' . (int) $submission['id']);
+if ($baiLam !== null && $baiLam['status'] === 'submitted') {
+    redirect('student/result.php?submission_id=' . (int) $baiLam['id']);
 }
 
-if ($submission === null) {
-    if ($nowTs < $startTs) {
-        set_flash('error', 'Ca thi chưa đến giờ mở phòng.');
-        redirect('index.php');
-    }
-    if ($nowTs > $endTs) {
-        set_flash('error', 'Ca thi đã đóng, không thể vào phòng thi.');
+if ($baiLam === null) {
+    if ($bayGio < $gioMo || $bayGio > $gioDong) {
+        set_flash('error', 'Ca thi hiện không nằm trong thời gian mở phòng.');
         redirect('index.php');
     }
 
-    $stmtInsertSub = mysqli_prepare(
-        $conn,
-        "INSERT INTO submissions (registration_id, started_at, status) VALUES (?, NOW(), 'in_progress')"
-    );
-    mysqli_stmt_bind_param($stmtInsertSub, 'i', $registrationId);
-    mysqli_stmt_execute($stmtInsertSub);
+    $stmtTao = mysqli_prepare($conn, "INSERT INTO submissions (registration_id, started_at, status) VALUES (?, NOW(), 'in_progress')");
+    mysqli_stmt_bind_param($stmtTao, 'i', $regId);
+    mysqli_stmt_execute($stmtTao);
 
-    $stmtSub = mysqli_prepare($conn, 'SELECT * FROM submissions WHERE registration_id = ?');
-    mysqli_stmt_bind_param($stmtSub, 'i', $registrationId);
     mysqli_stmt_execute($stmtSub);
-    $submission = mysqli_fetch_assoc(mysqli_stmt_get_result($stmtSub));
+    $baiLam = mysqli_fetch_assoc(mysqli_stmt_get_result($stmtSub));
 }
 
-$submissionId = (int) $submission['id'];
-$startedTs = strtotime((string) $submission['started_at']);
-$deadlineTs = min($startedTs + ($durationMinutes * 60), $endTs);
-$remainingSeconds = max(0, $deadlineTs - $nowTs);
+$submissionId = (int) $baiLam['id'];
+$gioVao = strtotime($baiLam['started_at']);
+$hanNop = min($gioVao + $thoiLuongPhut * 60, $gioDong);
+$conLaiGiay = max(0, $hanNop - $bayGio);
 
-// Nếu đã hết thời gian làm bài -> tự động nộp bài và chấm Nghe/Đọc
-if ($remainingSeconds <= 0) {
-    grade_objective_skills($conn, $submissionId);
-    set_flash('success', 'Đã hết thời gian làm bài. Hệ thống đã tự động nộp bài của bạn.');
+// Hết giờ thì tự động nộp bài
+if ($conLaiGiay <= 0) {
+    cham_trac_nghiem($conn, $submissionId);
+    set_flash('success', 'Đã hết giờ làm bài, hệ thống tự động nộp bài.');
     redirect('student/result.php?submission_id=' . $submissionId);
 }
 
-// 3. Lấy danh sách câu hỏi thuộc đề thi và phương án lựa chọn
-$sqlQuestions = "SELECT q.id,
-                        q.skill,
-                        q.content,
-                        q.passage_text,
-                        q.audio_path,
-                        q.image_path,
-                        q.min_words,
-                        eq.question_order,
-                        eq.points
-                 FROM exam_questions eq
-                 JOIN questions q ON q.id = eq.question_id
-                 WHERE eq.exam_id = ?
-                 ORDER BY eq.question_order ASC, q.id ASC";
-$stmtQ = mysqli_prepare($conn, $sqlQuestions);
+// 3. Lấy câu hỏi theo 4 kỹ năng và các đáp án A/B/C/D
+$sqlQ = "SELECT q.*, eq.points
+         FROM exam_questions eq
+         JOIN questions q ON q.id = eq.question_id
+         WHERE eq.exam_id = ?
+         ORDER BY eq.question_order ASC";
+$stmtQ = mysqli_prepare($conn, $sqlQ);
 mysqli_stmt_bind_param($stmtQ, 'i', $examId);
 mysqli_stmt_execute($stmtQ);
-$allQuestions = mysqli_fetch_all(mysqli_stmt_get_result($stmtQ), MYSQLI_ASSOC);
+$tatCaCauHoi = mysqli_fetch_all(mysqli_stmt_get_result($stmtQ), MYSQLI_ASSOC);
 
-$questionsBySkill = [
-    'listening' => [],
-    'reading' => [],
-    'writing' => [],
-    'speaking' => [],
-];
-$questionMap = [];
-
-foreach ($allQuestions as $q) {
+$cauHoi = ['listening' => [], 'reading' => [], 'writing' => [], 'speaking' => []];
+$dsCauTheoId = [];
+foreach ($tatCaCauHoi as $q) {
     $qId = (int) $q['id'];
-    $skill = (string) $q['skill'];
-    $questionMap[$qId] = $q;
-    if (isset($questionsBySkill[$skill])) {
-        $questionsBySkill[$skill][] = $q;
-    }
+    $cauHoi[$q['skill']][] = $q;
+    $dsCauTheoId[$qId] = $q;
 }
 
-// Lấy toàn bộ phương án A/B/C/D cho câu hỏi Nghe & Đọc thuộc đề này
-$optionsByQuestion = [];
-$validOptionMap = []; // [question_id][option_id] = true
-$sqlOptions = "SELECT qo.id, qo.question_id, qo.option_label, qo.option_text
-               FROM question_options qo
-               JOIN exam_questions eq ON eq.question_id = qo.question_id
-               WHERE eq.exam_id = ?
-               ORDER BY qo.question_id ASC, qo.option_label ASC";
-$stmtOpt = mysqli_prepare($conn, $sqlOptions);
+$phuongAn = [];
+$sqlOpt = "SELECT qo.*
+           FROM question_options qo
+           JOIN exam_questions eq ON eq.question_id = qo.question_id
+           WHERE eq.exam_id = ?
+           ORDER BY qo.question_id ASC, qo.option_label ASC";
+$stmtOpt = mysqli_prepare($conn, $sqlOpt);
 mysqli_stmt_bind_param($stmtOpt, 'i', $examId);
 mysqli_stmt_execute($stmtOpt);
 $resOpt = mysqli_stmt_get_result($stmtOpt);
-
 while ($opt = mysqli_fetch_assoc($resOpt)) {
-    $qId = (int) $opt['question_id'];
-    $optId = (int) $opt['id'];
-    $optionsByQuestion[$qId][] = $opt;
-    $validOptionMap[$qId][$optId] = true;
+    $phuongAn[(int) $opt['question_id']][] = $opt;
 }
 
-// Lấy các câu trả lời đã lưu từ trước
-$savedAnswers = [];
-$stmtAns = mysqli_prepare(
-    $conn,
-    'SELECT question_id, option_id, text_answer, word_count, audio_path FROM submission_answers WHERE submission_id = ?'
-);
+// Lấy câu trả lời thí sinh đã lưu trước đó
+$daLuu = [];
+$stmtAns = mysqli_prepare($conn, 'SELECT * FROM submission_answers WHERE submission_id = ?');
 mysqli_stmt_bind_param($stmtAns, 'i', $submissionId);
 mysqli_stmt_execute($stmtAns);
 $resAns = mysqli_stmt_get_result($stmtAns);
 while ($ans = mysqli_fetch_assoc($resAns)) {
-    $savedAnswers[(int) $ans['question_id']] = $ans;
+    $daLuu[(int) $ans['question_id']] = $ans;
 }
 
-$allowedTabs = ['listening', 'reading', 'writing', 'speaking'];
-$activeTab = isset($_GET['tab']) && in_array($_GET['tab'], $allowedTabs, true)
-    ? (string) $_GET['tab']
-    : 'listening';
+$tab = $_GET['tab'] ?? 'listening';
+if (!in_array($tab, ['listening', 'reading', 'writing', 'speaking'], true)) {
+    $tab = 'listening';
+}
 
-// 4. Xử lý lưu bài làm theo từng kỹ năng (Form POST)
+// 4. Xử lý khi thí sinh bấm Lưu từng kỹ năng (Form POST)
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = post_str('action');
 
     if ($action === 'save_listening' || $action === 'save_reading') {
-        $targetSkill = $action === 'save_listening' ? 'listening' : 'reading';
-        $postedAnswers = $_POST['answers'] ?? [];
-        $savedCount = 0;
+        $kyNang = $action === 'save_listening' ? 'listening' : 'reading';
+        $dapAnGui = $_POST['answers'] ?? [];
+        $dem = 0;
 
-        if (is_array($postedAnswers)) {
-            $sqlSaveOpt = 'INSERT INTO submission_answers (submission_id, question_id, option_id)
-                           VALUES (?, ?, ?)
-                           ON DUPLICATE KEY UPDATE option_id = VALUES(option_id)';
-            $stmtSaveOpt = mysqli_prepare($conn, $sqlSaveOpt);
+        $sqlSave = 'INSERT INTO submission_answers (submission_id, question_id, option_id)
+                    VALUES (?, ?, ?)
+                    ON DUPLICATE KEY UPDATE option_id = VALUES(option_id)';
+        $stmtSave = mysqli_prepare($conn, $sqlSave);
 
-            foreach ($postedAnswers as $qIdRaw => $optIdRaw) {
-                $qId = (int) $qIdRaw;
-                $optId = (int) $optIdRaw;
-
-                if (
-                    isset($questionMap[$qId])
-                    && $questionMap[$qId]['skill'] === $targetSkill
-                    && isset($validOptionMap[$qId][$optId])
-                ) {
-                    mysqli_stmt_bind_param($stmtSaveOpt, 'iii', $submissionId, $qId, $optId);
-                    mysqli_stmt_execute($stmtSaveOpt);
-                    $savedCount++;
+        if (is_array($dapAnGui)) {
+            foreach ($dapAnGui as $qId => $optId) {
+                $qId = (int) $qId;
+                $optId = (int) $optId;
+                if (isset($dsCauTheoId[$qId]) && $dsCauTheoId[$qId]['skill'] === $kyNang && $optId > 0) {
+                    mysqli_stmt_bind_param($stmtSave, 'iii', $submissionId, $qId, $optId);
+                    mysqli_stmt_execute($stmtSave);
+                    $dem++;
                 }
             }
         }
 
-        $skillLabel = $targetSkill === 'listening' ? 'Nghe' : 'Đọc';
-        set_flash('success', "Đã lưu đáp án phần {$skillLabel} ({$savedCount} câu đã chọn).");
-        redirect('student/exam_room.php?session_id=' . $sessionId . '&tab=' . $targetSkill);
+        $tenKyNang = $kyNang === 'listening' ? 'Nghe' : 'Đọc';
+        set_flash('success', "Đã lưu phần {$tenKyNang} ({$dem} câu).");
+        redirect('student/exam_room.php?session_id=' . $sessionId . '&tab=' . $kyNang);
     }
 
     if ($action === 'save_writing') {
-        $postedWriting = $_POST['writing'] ?? [];
-        $totalWords = 0;
+        $baiVietGui = $_POST['writing'] ?? [];
+        $soTu = 0;
 
-        if (is_array($postedWriting)) {
-            $sqlSaveText = 'INSERT INTO submission_answers (submission_id, question_id, text_answer, word_count)
-                            VALUES (?, ?, ?, ?)
-                            ON DUPLICATE KEY UPDATE text_answer = VALUES(text_answer), word_count = VALUES(word_count)';
-            $stmtSaveText = mysqli_prepare($conn, $sqlSaveText);
+        $sqlSave = 'INSERT INTO submission_answers (submission_id, question_id, text_answer, word_count)
+                    VALUES (?, ?, ?, ?)
+                    ON DUPLICATE KEY UPDATE text_answer = VALUES(text_answer), word_count = VALUES(word_count)';
+        $stmtSave = mysqli_prepare($conn, $sqlSave);
 
-            foreach ($postedWriting as $qIdRaw => $textRaw) {
-                $qId = (int) $qIdRaw;
-                if (isset($questionMap[$qId]) && $questionMap[$qId]['skill'] === 'writing' && is_string($textRaw)) {
-                    $text = trim($textRaw);
-                    $wordCount = count_words_text($text);
-                    $totalWords += $wordCount;
-
-                    mysqli_stmt_bind_param($stmtSaveText, 'iisi', $submissionId, $qId, $text, $wordCount);
-                    mysqli_stmt_execute($stmtSaveText);
+        if (is_array($baiVietGui)) {
+            foreach ($baiVietGui as $qId => $noiDung) {
+                $qId = (int) $qId;
+                if (isset($dsCauTheoId[$qId]) && $dsCauTheoId[$qId]['skill'] === 'writing') {
+                    $noiDung = trim((string) $noiDung);
+                    $soTu = dem_so_tu($noiDung);
+                    mysqli_stmt_bind_param($stmtSave, 'iisi', $submissionId, $qId, $noiDung, $soTu);
+                    mysqli_stmt_execute($stmtSave);
                 }
             }
         }
 
-        set_flash('success', "Đã lưu nháp bài Viết ({$totalWords} từ).");
+        set_flash('success', "Đã lưu nháp bài Viết ({$soTu} từ).");
         redirect('student/exam_room.php?session_id=' . $sessionId . '&tab=writing');
     }
 
     if ($action === 'save_speaking') {
-        $qId = isset($_POST['question_id']) ? (int) $_POST['question_id'] : 0;
-
-        if (!isset($questionMap[$qId]) || $questionMap[$qId]['skill'] !== 'speaking') {
-            set_flash('error', 'Câu hỏi phần Nói không hợp lệ.');
+        $qId = (int) ($_POST['question_id'] ?? 0);
+        if (!isset($dsCauTheoId[$qId]) || $dsCauTheoId[$qId]['skill'] !== 'speaking') {
+            set_flash('error', 'Câu hỏi Nói không hợp lệ.');
             redirect('student/exam_room.php?session_id=' . $sessionId . '&tab=speaking');
         }
 
-        $upload = upload_speaking_audio($_FILES['speaking_audio'] ?? [], $submissionId, $qId);
-        if (!$upload['ok']) {
-            set_flash('error', (string) ($upload['error'] ?? 'Lỗi lưu file ghi âm.'));
+        $kq = luu_file_noi($_FILES['speaking_audio'] ?? [], $submissionId, $qId);
+        if (!$kq['ok']) {
+            set_flash('error', $kq['loi']);
             redirect('student/exam_room.php?session_id=' . $sessionId . '&tab=speaking');
         }
 
-        $newAudioPath = (string) $upload['path'];
+        $duongDan = $kq['path'];
+        $sqlSave = 'INSERT INTO submission_answers (submission_id, question_id, audio_path)
+                    VALUES (?, ?, ?)
+                    ON DUPLICATE KEY UPDATE audio_path = VALUES(audio_path)';
+        $stmtSave = mysqli_prepare($conn, $sqlSave);
+        mysqli_stmt_bind_param($stmtSave, 'iis', $submissionId, $qId, $duongDan);
+        mysqli_stmt_execute($stmtSave);
 
-        // Xóa file ghi âm cũ của câu này (nếu có) để tránh rác
-        $oldAudioPath = (string) ($savedAnswers[$qId]['audio_path'] ?? '');
-        if ($oldAudioPath !== '' && str_starts_with($oldAudioPath, 'uploads/speaking/')) {
-            $oldFullPath = __DIR__ . '/../' . $oldAudioPath;
-            if (is_file($oldFullPath)) {
-                @unlink($oldFullPath);
-            }
-        }
-
-        $sqlSaveAudio = 'INSERT INTO submission_answers (submission_id, question_id, audio_path)
-                         VALUES (?, ?, ?)
-                         ON DUPLICATE KEY UPDATE audio_path = VALUES(audio_path)';
-        $stmtSaveAudio = mysqli_prepare($conn, $sqlSaveAudio);
-        mysqli_stmt_bind_param($stmtSaveAudio, 'iis', $submissionId, $qId, $newAudioPath);
-        mysqli_stmt_execute($stmtSaveAudio);
-
-        set_flash('success', 'Đã lưu file ghi âm phần Nói thành công.');
+        set_flash('success', 'Đã lưu file ghi âm phần Nói.');
         redirect('student/exam_room.php?session_id=' . $sessionId . '&tab=speaking');
     }
 }
 
-// Tính tiến độ hoàn thành từng kỹ năng để hiển thị trên tab
-$countAnswered = [
-    'listening' => 0,
-    'reading' => 0,
-    'writing' => 0,
-    'speaking' => 0,
-];
-foreach ($questionsBySkill['listening'] as $q) {
-    if (!empty($savedAnswers[(int) $q['id']]['option_id'])) {
-        $countAnswered['listening']++;
-    }
-}
-foreach ($questionsBySkill['reading'] as $q) {
-    if (!empty($savedAnswers[(int) $q['id']]['option_id'])) {
-        $countAnswered['reading']++;
-    }
-}
-foreach ($questionsBySkill['writing'] as $q) {
-    if (trim((string) ($savedAnswers[(int) $q['id']]['text_answer'] ?? '')) !== '') {
-        $countAnswered['writing']++;
-    }
-}
-foreach ($questionsBySkill['speaking'] as $q) {
-    if (trim((string) ($savedAnswers[(int) $q['id']]['audio_path'] ?? '')) !== '') {
-        $countAnswered['speaking']++;
-    }
-}
-
-$pageTitle = 'Phòng thi 4 kỹ năng - ' . $registration['exam_title'];
+$pageTitle = 'Phòng thi 4 kỹ năng';
 require __DIR__ . '/../includes/header.php';
 ?>
 
-<div class="exam-header">
-    <div>
-        <h1><?= e($registration['exam_title']) ?></h1>
-        <p style="margin: 0;">
-            Ca thi: <strong><?= e($registration['session_name']) ?></strong> |
-            Phòng: <strong><?= e($registration['room_name']) ?></strong> |
-            Mã dự thi: <strong><?= e($registration['exam_code']) ?></strong>
-        </p>
-        <p class="meta" style="margin: 4px 0 0;">
-            Bắt đầu lúc: <?= e(format_datetime_vn($submission['started_at'])) ?> |
-            Thời lượng: <?= $durationMinutes ?> phút
-        </p>
-    </div>
-
-    <div class="exam-timer-box">
-        <div id="exam-timer"
-             class="exam-timer"
-             data-remaining-seconds="<?= $remainingSeconds ?>"
-             data-submission-id="<?= $submissionId ?>">
-            --:--:--
+<div class="card">
+    <div class="hang" style="justify-content: space-between;">
+        <div>
+            <h2><?= e($caThi['exam_title']) ?></h2>
+            <p class="ghi-chu" style="margin: 0;">
+                Ca thi: <strong><?= e($caThi['session_name']) ?></strong> |
+                Phòng: <strong><?= e($caThi['room_name']) ?></strong> |
+                SBD: <strong><?= e($caThi['exam_code']) ?></strong>
+            </p>
         </div>
-        <form id="submit-exam-form" method="POST" action="<?= e(app_url('student/submit.php')) ?>">
-            <input type="hidden" name="submission_id" value="<?= $submissionId ?>">
-            <button type="submit" class="btn btn-danger" id="btn-submit-exam">
-                Nộp bài thi
-            </button>
-        </form>
+
+        <div style="text-align: right;">
+            <div>Thời gian còn lại: <span id="dong-ho" class="dong-ho" data-giay="<?= $conLaiGiay ?>">--:--:--</span></div>
+            <form id="form-nop-bai" method="POST" action="<?= e(app_url('student/submit.php')) ?>" style="margin-top: 8px;">
+                <input type="hidden" name="submission_id" value="<?= $submissionId ?>">
+                <button type="submit" class="btn btn-do" onclick="return confirm('Bạn chắc chắn muốn nộp bài thi?');">
+                    Nộp bài thi
+                </button>
+            </form>
+        </div>
     </div>
 </div>
 
-<!-- Thanh chuyển 4 kỹ năng -->
-<div class="skill-tabs">
-    <a class="skill-tab <?= $activeTab === 'listening' ? 'active' : '' ?>"
-       href="<?= e(app_url('student/exam_room.php?session_id=' . $sessionId . '&tab=listening')) ?>">
-        1. Nghe (<?= $countAnswered['listening'] ?>/<?= count($questionsBySkill['listening']) ?>)
-    </a>
-    <a class="skill-tab <?= $activeTab === 'reading' ? 'active' : '' ?>"
-       href="<?= e(app_url('student/exam_room.php?session_id=' . $sessionId . '&tab=reading')) ?>">
-        2. Đọc (<?= $countAnswered['reading'] ?>/<?= count($questionsBySkill['reading']) ?>)
-    </a>
-    <a class="skill-tab <?= $activeTab === 'writing' ? 'active' : '' ?>"
-       href="<?= e(app_url('student/exam_room.php?session_id=' . $sessionId . '&tab=writing')) ?>">
-        3. Viết (<?= $countAnswered['writing'] ?>/<?= count($questionsBySkill['writing']) ?>)
-    </a>
-    <a class="skill-tab <?= $activeTab === 'speaking' ? 'active' : '' ?>"
-       href="<?= e(app_url('student/exam_room.php?session_id=' . $sessionId . '&tab=speaking')) ?>">
-        4. Nói (<?= $countAnswered['speaking'] ?>/<?= count($questionsBySkill['speaking']) ?>)
-    </a>
+<!-- 4 tab kỹ năng -->
+<div class="tabs">
+    <a class="tab <?= $tab === 'listening' ? 'active' : '' ?>" href="<?= e(app_url('student/exam_room.php?session_id=' . $sessionId . '&tab=listening')) ?>">1. Nghe</a>
+    <a class="tab <?= $tab === 'reading' ? 'active' : '' ?>" href="<?= e(app_url('student/exam_room.php?session_id=' . $sessionId . '&tab=reading')) ?>">2. Đọc</a>
+    <a class="tab <?= $tab === 'writing' ? 'active' : '' ?>" href="<?= e(app_url('student/exam_room.php?session_id=' . $sessionId . '&tab=writing')) ?>">3. Viết</a>
+    <a class="tab <?= $tab === 'speaking' ? 'active' : '' ?>" href="<?= e(app_url('student/exam_room.php?session_id=' . $sessionId . '&tab=speaking')) ?>">4. Nói</a>
 </div>
 
 <div class="card">
-    <?php if ($activeTab === 'listening'): ?>
-        <!-- ==================== KỸ NĂNG 1: NGHE ==================== -->
-        <h2>Phần 1: Kỹ năng Nghe (Listening)</h2>
-        <p class="meta">Mỗi file nghe chỉ được phát tối đa <strong>2 lượt</strong>. Hãy bấm <strong>Lưu phần Nghe</strong> sau khi chọn đáp án.</p>
+    <?php if ($tab === 'listening'): ?>
+        <h3>Phần 1: Nghe (Listening)</h3>
+        <p class="ghi-chu">File nghe chỉ được phát tối đa 2 lượt. Nhớ bấm "Lưu phần Nghe" sau khi chọn đáp án.</p>
 
-        <?php if ($questionsBySkill['listening'] === []): ?>
-            <div class="notice">Đề thi này chưa có câu hỏi phần Nghe.</div>
-        <?php else: ?>
-            <form method="POST" action="<?= e(app_url('student/exam_room.php?session_id=' . $sessionId . '&tab=listening')) ?>">
-                <input type="hidden" name="session_id" value="<?= $sessionId ?>">
-                <input type="hidden" name="action" value="save_listening">
+        <form method="POST" action="">
+            <input type="hidden" name="session_id" value="<?= $sessionId ?>">
+            <input type="hidden" name="action" value="save_listening">
 
-                <?php
-                $shownAudios = [];
-                $audioIndex = 0;
-                $qNum = 1;
-                foreach ($questionsBySkill['listening'] as $q):
-                    $qId = (int) $q['id'];
-                    $audioPath = trim((string) ($q['audio_path'] ?? ''));
-                    $selectedOpt = (int) ($savedAnswers[$qId]['option_id'] ?? 0);
-
-                    if ($audioPath !== '' && !isset($shownAudios[$audioPath])):
-                        $shownAudios[$audioPath] = true;
-                        $audioIndex++;
-                        $audioExists = is_file(__DIR__ . '/../' . $audioPath);
-                ?>
-                    <div class="audio-box"
-                         data-audio-limiter
-                         data-storage-key="cnweb_audio_s<?= $submissionId ?>_a<?= $audioIndex ?>"
-                         data-max-plays="2">
-                        <strong>File nghe #<?= $audioIndex ?></strong>
-                        <?php if ($audioExists): ?>
-                            <div class="audio-controls-row">
-                                <button type="button" class="btn btn-sm js-audio-play-btn">Phát bài nghe</button>
-                                <span class="js-audio-counter meta">Lượt nghe: 0/2</span>
-                            </div>
-                            <audio class="js-limited-audio" preload="metadata" style="width: 100%; margin-top: 10px;">
-                                <source src="<?= e(app_url($audioPath)) ?>">
-                                Trình duyệt không hỗ trợ phát audio.
-                            </audio>
-                        <?php else: ?>
-                            <p class="alert alert-warning" style="margin: 8px 0 0;">
-                                Chưa tìm thấy file âm thanh <code><?= e($audioPath) ?></code> trên máy chủ.
-                            </p>
-                        <?php endif; ?>
-                    </div>
-                <?php endif; ?>
-
-                <div class="question-item">
-                    <p class="question-title">
-                        Câu <?= $qNum++ ?> (<?= e($q['points']) ?> điểm): <?= e($q['content']) ?>
-                    </p>
-                    <?php if (!empty($q['image_path']) && is_file(__DIR__ . '/../' . $q['image_path'])): ?>
-                        <img src="<?= e(app_url($q['image_path'])) ?>" alt="Hình minh họa" class="question-image">
-                    <?php endif; ?>
-
-                    <?php foreach ($optionsByQuestion[$qId] ?? [] as $opt): ?>
-                        <?php $optId = (int) $opt['id']; ?>
-                        <label class="option-label">
-                            <input type="radio"
-                                   name="answers[<?= $qId ?>]"
-                                   value="<?= $optId ?>"
-                                   <?= $selectedOpt === $optId ? 'checked' : '' ?>>
-                            <span><strong><?= e($opt['option_label']) ?>.</strong> <?= e($opt['option_text']) ?></span>
-                        </label>
-                    <?php endforeach; ?>
-                </div>
-                <?php endforeach; ?>
-
-                <div class="actions-row">
-                    <button type="submit" class="btn btn-success">Lưu phần Nghe</button>
-                    <a class="btn btn-outline" href="<?= e(app_url('student/exam_room.php?session_id=' . $sessionId . '&tab=reading')) ?>">
-                        Sang phần Đọc &rarr;
-                    </a>
-                </div>
-            </form>
-        <?php endif; ?>
-
-    <?php elseif ($activeTab === 'reading'): ?>
-        <!-- ==================== KỸ NĂNG 2: ĐỌC ==================== -->
-        <h2>Phần 2: Kỹ năng Đọc (Reading)</h2>
-        <p class="meta">Đọc kỹ đoạn văn và chọn đáp án đúng, sau đó bấm <strong>Lưu phần Đọc</strong>.</p>
-
-        <?php if ($questionsBySkill['reading'] === []): ?>
-            <div class="notice">Đề thi này chưa có câu hỏi phần Đọc.</div>
-        <?php else: ?>
-            <form method="POST" action="<?= e(app_url('student/exam_room.php?session_id=' . $sessionId . '&tab=reading')) ?>">
-                <input type="hidden" name="session_id" value="<?= $sessionId ?>">
-                <input type="hidden" name="action" value="save_reading">
-
-                <?php
-                $lastPassage = null;
-                $qNum = 1;
-                foreach ($questionsBySkill['reading'] as $q):
-                    $qId = (int) $q['id'];
-                    $passage = trim((string) ($q['passage_text'] ?? ''));
-                    $selectedOpt = (int) ($savedAnswers[$qId]['option_id'] ?? 0);
-
-                    if ($passage !== '' && $passage !== $lastPassage):
-                        $lastPassage = $passage;
-                ?>
-                    <div class="passage-box">
-                        <strong>Đoạn văn đọc hiểu:</strong><br>
-                        <?= e($passage) ?>
-                    </div>
-                <?php endif; ?>
-
-                <div class="question-item">
-                    <p class="question-title">
-                        Câu <?= $qNum++ ?> (<?= e($q['points']) ?> điểm): <?= e($q['content']) ?>
-                    </p>
-                    <?php if (!empty($q['image_path']) && is_file(__DIR__ . '/../' . $q['image_path'])): ?>
-                        <img src="<?= e(app_url($q['image_path'])) ?>" alt="Hình minh họa" class="question-image">
-                    <?php endif; ?>
-
-                    <?php foreach ($optionsByQuestion[$qId] ?? [] as $opt): ?>
-                        <?php $optId = (int) $opt['id']; ?>
-                        <label class="option-label">
-                            <input type="radio"
-                                   name="answers[<?= $qId ?>]"
-                                   value="<?= $optId ?>"
-                                   <?= $selectedOpt === $optId ? 'checked' : '' ?>>
-                            <span><strong><?= e($opt['option_label']) ?>.</strong> <?= e($opt['option_text']) ?></span>
-                        </label>
-                    <?php endforeach; ?>
-                </div>
-                <?php endforeach; ?>
-
-                <div class="actions-row">
-                    <button type="submit" class="btn btn-success">Lưu phần Đọc</button>
-                    <a class="btn btn-outline" href="<?= e(app_url('student/exam_room.php?session_id=' . $sessionId . '&tab=writing')) ?>">
-                        Sang phần Viết &rarr;
-                    </a>
-                </div>
-            </form>
-        <?php endif; ?>
-
-    <?php elseif ($activeTab === 'writing'): ?>
-        <!-- ==================== KỸ NĂNG 3: VIẾT ==================== -->
-        <h2>Phần 3: Kỹ năng Viết (Writing)</h2>
-        <p class="meta">Nhập bài viết của bạn vào ô bên dưới. Hệ thống đếm số từ tự động và cho phép lưu nháp nhiều lần trước khi nộp bài.</p>
-
-        <?php if ($questionsBySkill['writing'] === []): ?>
-            <div class="notice">Đề thi này chưa có câu hỏi phần Viết.</div>
-        <?php else: ?>
-            <form method="POST" action="<?= e(app_url('student/exam_room.php?session_id=' . $sessionId . '&tab=writing')) ?>">
-                <input type="hidden" name="session_id" value="<?= $sessionId ?>">
-                <input type="hidden" name="action" value="save_writing">
-
-                <?php
-                $qNum = 1;
-                foreach ($questionsBySkill['writing'] as $q):
-                    $qId = (int) $q['id'];
-                    $minWords = (int) $q['min_words'];
-                    $savedText = (string) ($savedAnswers[$qId]['text_answer'] ?? '');
-                    $savedWordCount = count_words_text($savedText);
-                ?>
-                <div class="question-item">
-                    <p class="question-title">
-                        Đề bài <?= $qNum++ ?> (<?= e($q['points']) ?> điểm): <?= e($q['content']) ?>
-                    </p>
-                    <?php if (!empty($q['image_path']) && is_file(__DIR__ . '/../' . $q['image_path'])): ?>
-                        <img src="<?= e(app_url($q['image_path'])) ?>" alt="Hình minh họa" class="question-image">
-                    <?php endif; ?>
-                    <?php if ($minWords > 0): ?>
-                        <p class="meta">Yêu cầu tối thiểu: <strong><?= $minWords ?> từ</strong>.</p>
-                    <?php endif; ?>
-
-                    <textarea name="writing[<?= $qId ?>]"
-                              rows="10"
-                              class="js-writing-textarea"
-                              data-min-words="<?= $minWords ?>"
-                              data-counter-target="word-count-<?= $qId ?>"
-                              placeholder="Nhập bài viết tiếng Anh của bạn tại đây..."><?= e($savedText) ?></textarea>
-
-                    <p id="word-count-<?= $qId ?>" class="word-counter <?= ($minWords === 0 || $savedWordCount >= $minWords) ? 'ok' : 'short' ?>">
-                        Số từ hiện tại: <?= $savedWordCount ?><?= $minWords > 0 ? ' / ' . $minWords . ' từ tối thiểu' : ' từ' ?>
-                    </p>
-                </div>
-                <?php endforeach; ?>
-
-                <div class="actions-row">
-                    <button type="submit" class="btn btn-success">Lưu nháp bài Viết</button>
-                    <a class="btn btn-outline" href="<?= e(app_url('student/exam_room.php?session_id=' . $sessionId . '&tab=speaking')) ?>">
-                        Sang phần Nói &rarr;
-                    </a>
-                </div>
-            </form>
-        <?php endif; ?>
-
-    <?php elseif ($activeTab === 'speaking'): ?>
-        <!-- ==================== KỸ NĂNG 4: NÓI ==================== -->
-        <h2>Phần 4: Kỹ năng Nói (Speaking)</h2>
-        <p class="meta">
-            Bạn có thể ghi âm trực tiếp bằng micro trên trình duyệt hoặc chọn file audio dự phòng
-            (<code>.webm</code>, <code>.mp3</code>, <code>.wav</code>, <code>.ogg</code>, tối đa 20MB), sau đó bấm <strong>Lưu bài Nói</strong>.
-        </p>
-
-        <?php if ($questionsBySkill['speaking'] === []): ?>
-            <div class="notice">Đề thi này chưa có câu hỏi phần Nói.</div>
-        <?php else: ?>
             <?php
-            $qNum = 1;
-            foreach ($questionsBySkill['speaking'] as $q):
+            $audioDaHien = [];
+            $soThuTu = 1;
+            foreach ($cauHoi['listening'] as $q):
                 $qId = (int) $q['id'];
-                $savedAudio = (string) ($savedAnswers[$qId]['audio_path'] ?? '');
+                $chonCu = (int) ($daLuu[$qId]['option_id'] ?? 0);
+                $audio = trim((string) ($q['audio_path'] ?? ''));
+
+                if ($audio !== '' && !in_array($audio, $audioDaHien, true)):
+                    $audioDaHien[] = $audio;
             ?>
-                <form method="POST"
-                      enctype="multipart/form-data"
-                      action="<?= e(app_url('student/exam_room.php?session_id=' . $sessionId . '&tab=speaking')) ?>"
-                      class="question-item js-speaking-form">
-                    <input type="hidden" name="session_id" value="<?= $sessionId ?>">
-                    <input type="hidden" name="action" value="save_speaking">
-                    <input type="hidden" name="question_id" value="<?= $qId ?>">
-
-                    <p class="question-title">
-                        Đề bài <?= $qNum++ ?> (<?= e($q['points']) ?> điểm): <?= e($q['content']) ?>
-                    </p>
-                    <?php if (!empty($q['image_path']) && is_file(__DIR__ . '/../' . $q['image_path'])): ?>
-                        <img src="<?= e(app_url($q['image_path'])) ?>" alt="Hình minh họa" class="question-image">
-                    <?php endif; ?>
-
-                    <?php if ($savedAudio !== ''): ?>
-                        <div class="alert alert-success" style="margin-bottom: 12px;">
-                            <strong>Bản ghi âm đã lưu trên hệ thống:</strong>
-                            <audio controls style="width: 100%; margin-top: 8px;">
-                                <source src="<?= e(app_url($savedAudio)) ?>">
-                                Trình duyệt không hỗ trợ thẻ audio.
-                            </audio>
+                <div class="box">
+                    <?php if (is_file(__DIR__ . '/../' . $audio)): ?>
+                        <div class="hang">
+                            <button type="button" id="btn-phat-nghe" class="btn" data-key="luot_nghe_<?= $submissionId ?>">Phát bài nghe</button>
+                            <span id="trang-thai-nghe" class="ghi-chu">Lượt nghe: 0/2</span>
                         </div>
+                        <audio id="audio-nghe" preload="metadata" style="width: 100%; margin-top: 8px;">
+                            <source src="<?= e(app_url($audio)) ?>">
+                        </audio>
+                    <?php else: ?>
+                        <p class="ghi-chu">Chưa có file âm thanh <code><?= e($audio) ?></code> trên máy chủ.</p>
                     <?php endif; ?>
+                </div>
+            <?php endif; ?>
 
-                    <div class="recorder-box" data-recorder>
-                        <strong>Ghi âm trực tiếp bằng micro:</strong>
-                        <div class="actions-row" style="margin-top: 8px;">
-                            <button type="button" class="btn btn-sm js-btn-record">Bắt đầu ghi âm</button>
-                            <button type="button" class="btn btn-sm btn-danger js-btn-stop" disabled>Dừng ghi âm</button>
-                        </div>
-                        <p class="recorder-status js-recorder-status">Chưa ghi âm.</p>
-                        <audio controls class="js-recorder-preview" style="width: 100%; display: none; margin-top: 8px;"></audio>
-                    </div>
-
-                    <label>
-                        Hoặc chọn file ghi âm dự phòng từ máy (.webm, .mp3, .wav, .ogg – tối đa 20MB)
-                        <input type="file"
-                               name="speaking_audio"
-                               class="js-speaking-file"
-                               accept=".webm,.mp3,.wav,.ogg,.m4a,audio/*">
+            <div class="cau-hoi">
+                <p><strong>Câu <?= $soThuTu++ ?> (<?= e($q['points']) ?> điểm):</strong> <?= e($q['content']) ?></p>
+                <?php foreach ($phuongAn[$qId] ?? [] as $opt): ?>
+                    <label class="lua-chon">
+                        <input type="radio" name="answers[<?= $qId ?>]" value="<?= (int) $opt['id'] ?>" <?= $chonCu === (int) $opt['id'] ? 'checked' : '' ?>>
+                        <strong><?= e($opt['option_label']) ?>.</strong> <?= e($opt['option_text']) ?>
                     </label>
-
-                    <div class="actions-row">
-                        <button type="submit" class="btn btn-success">Lưu bài Nói</button>
-                    </div>
-                </form>
+                <?php endforeach; ?>
+            </div>
             <?php endforeach; ?>
-        <?php endif; ?>
+
+            <button type="submit" class="btn btn-xanh">Lưu phần Nghe</button>
+        </form>
+
+    <?php elseif ($tab === 'reading'): ?>
+        <h3>Phần 2: Đọc (Reading)</h3>
+        <form method="POST" action="">
+            <input type="hidden" name="session_id" value="<?= $sessionId ?>">
+            <input type="hidden" name="action" value="save_reading">
+
+            <?php
+            $doanVanCu = '';
+            $soThuTu = 1;
+            foreach ($cauHoi['reading'] as $q):
+                $qId = (int) $q['id'];
+                $chonCu = (int) ($daLuu[$qId]['option_id'] ?? 0);
+                $doanVan = trim((string) ($q['passage_text'] ?? ''));
+
+                if ($doanVan !== '' && $doanVan !== $doanVanCu):
+                    $doanVanCu = $doanVan;
+            ?>
+                <div class="doan-van"><strong>Đoạn văn:</strong><br><?= e($doanVan) ?></div>
+            <?php endif; ?>
+
+            <div class="cau-hoi">
+                <p><strong>Câu <?= $soThuTu++ ?> (<?= e($q['points']) ?> điểm):</strong> <?= e($q['content']) ?></p>
+                <?php foreach ($phuongAn[$qId] ?? [] as $opt): ?>
+                    <label class="lua-chon">
+                        <input type="radio" name="answers[<?= $qId ?>]" value="<?= (int) $opt['id'] ?>" <?= $chonCu === (int) $opt['id'] ? 'checked' : '' ?>>
+                        <strong><?= e($opt['option_label']) ?>.</strong> <?= e($opt['option_text']) ?>
+                    </label>
+                <?php endforeach; ?>
+            </div>
+            <?php endforeach; ?>
+
+            <button type="submit" class="btn btn-xanh">Lưu phần Đọc</button>
+        </form>
+
+    <?php elseif ($tab === 'writing'): ?>
+        <h3>Phần 3: Viết (Writing)</h3>
+        <form method="POST" action="">
+            <input type="hidden" name="session_id" value="<?= $sessionId ?>">
+            <input type="hidden" name="action" value="save_writing">
+
+            <?php foreach ($cauHoi['writing'] as $q): ?>
+                <?php
+                $qId = (int) $q['id'];
+                $minWords = (int) $q['min_words'];
+                $baiCu = (string) ($daLuu[$qId]['text_answer'] ?? '');
+                ?>
+                <div class="cau-hoi">
+                    <p><strong>Đề bài:</strong> <?= e($q['content']) ?></p>
+                    <?php if ($minWords > 0): ?>
+                        <p class="ghi-chu">Số từ tối thiểu: <strong><?= $minWords ?> từ</strong></p>
+                    <?php endif; ?>
+
+                    <textarea id="o-viet" name="writing[<?= $qId ?>]" rows="10" data-min="<?= $minWords ?>"><?= e($baiCu) ?></textarea>
+                    <p id="dem-tu" class="ghi-chu">Số từ hiện tại: <?= dem_so_tu($baiCu) ?></p>
+                </div>
+            <?php endforeach; ?>
+
+            <button type="submit" class="btn btn-xanh">Lưu nháp bài Viết</button>
+        </form>
+
+    <?php elseif ($tab === 'speaking'): ?>
+        <h3>Phần 4: Nói (Speaking)</h3>
+
+        <?php foreach ($cauHoi['speaking'] as $q): ?>
+            <?php
+            $qId = (int) $q['id'];
+            $fileDaLuu = (string) ($daLuu[$qId]['audio_path'] ?? '');
+            ?>
+            <form method="POST" enctype="multipart/form-data" action="" class="cau-hoi">
+                <input type="hidden" name="session_id" value="<?= $sessionId ?>">
+                <input type="hidden" name="action" value="save_speaking">
+                <input type="hidden" name="question_id" value="<?= $qId ?>">
+
+                <p><strong>Đề bài:</strong> <?= e($q['content']) ?></p>
+
+                <?php if ($fileDaLuu !== ''): ?>
+                    <div class="alert alert-success">
+                        <p style="margin: 0 0 6px;">Bản ghi âm đã lưu:</p>
+                        <audio controls style="width: 100%;">
+                            <source src="<?= e(app_url($fileDaLuu)) ?>">
+                        </audio>
+                    </div>
+                <?php endif; ?>
+
+                <div class="box">
+                    <p style="margin-top: 0;"><strong>Ghi âm trực tiếp bằng micro:</strong></p>
+                    <div class="hang">
+                        <button type="button" id="btn-ghi-am" class="btn">Bắt đầu ghi âm</button>
+                        <button type="button" id="btn-dung" class="btn btn-do" disabled>Dừng ghi âm</button>
+                    </div>
+                    <p id="trang-thai-ghi" class="ghi-chu">Chưa ghi âm.</p>
+                    <audio id="nghe-lai" controls style="width: 100%; display: none;"></audio>
+                </div>
+
+                <label>
+                    Hoặc chọn file ghi âm dự phòng (.webm, .mp3, .wav, .ogg - tối đa 20MB)
+                    <input type="file" id="file-noi" name="speaking_audio" accept=".webm,.mp3,.wav,.ogg,.m4a,audio/*">
+                </label>
+
+                <button type="submit" class="btn btn-xanh">Lưu bài Nói</button>
+            </form>
+        <?php endforeach; ?>
     <?php endif; ?>
 </div>
 

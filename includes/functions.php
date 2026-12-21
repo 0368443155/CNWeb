@@ -46,139 +46,104 @@ function is_valid_email(string $email): bool
     return filter_var($email, FILTER_VALIDATE_EMAIL) !== false;
 }
 
-function format_datetime_vn(?string $datetime): string
+// Đếm số từ trong bài viết
+function dem_so_tu(string $text): int
 {
-    if ($datetime === null || trim($datetime) === '') {
-        return '-';
-    }
-    $ts = strtotime($datetime);
-    return $ts !== false ? date('d/m/Y H:i', $ts) : $datetime;
-}
-
-function count_words_text(string $text): int
-{
-    $clean = trim(preg_replace('/\s+/u', ' ', $text) ?? '');
-    if ($clean === '') {
+    $text = trim($text);
+    if ($text === '') {
         return 0;
     }
-    return count(explode(' ', $clean));
+    $words = preg_split('/\s+/', $text);
+    return $words ? count($words) : 0;
 }
 
-/**
- * Chấm tự động kỹ năng Nghe và Đọc dựa trên exam_questions.points
- * và question_options.is_correct = 1, sau đó chốt trạng thái bài nộp.
- *
- * @return array{listening_score: float, reading_score: float}
- */
-function grade_objective_skills(mysqli $conn, int $submissionId): array
+// Nộp bài và tự động chấm điểm Nghe, Đọc
+function cham_trac_nghiem(mysqli $conn, int $submissionId): void
 {
-    $sqlExam = 'SELECT es.exam_id
-                FROM submissions s
-                JOIN registrations r ON r.id = s.registration_id
-                JOIN exam_sessions es ON es.id = r.session_id
-                WHERE s.id = ?';
-    $stmtExam = mysqli_prepare($conn, $sqlExam);
-    mysqli_stmt_bind_param($stmtExam, 'i', $submissionId);
-    mysqli_stmt_execute($stmtExam);
-    $examRow = mysqli_fetch_assoc(mysqli_stmt_get_result($stmtExam));
+    // Lấy exam_id của bài làm này
+    $sql = 'SELECT es.exam_id
+            FROM submissions s
+            JOIN registrations r ON r.id = s.registration_id
+            JOIN exam_sessions es ON es.id = r.session_id
+            WHERE s.id = ?';
+    $stmt = mysqli_prepare($conn, $sql);
+    mysqli_stmt_bind_param($stmt, 'i', $submissionId);
+    mysqli_stmt_execute($stmt);
+    $row = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt));
 
-    if ($examRow === null) {
-        return ['listening_score' => 0.0, 'reading_score' => 0.0];
+    if ($row === null) {
+        return;
     }
+    $examId = (int) $row['exam_id'];
 
-    $examId = (int) $examRow['exam_id'];
+    // Tính tổng điểm câu trả lời đúng theo từng kỹ năng
+    $listeningScore = 0.0;
+    $readingScore = 0.0;
 
-    $sqlScore = "SELECT q.skill, COALESCE(SUM(eq.points), 0) AS total_points
+    $sqlScore = "SELECT q.skill, SUM(eq.points) AS diem
                  FROM submission_answers sa
                  JOIN exam_questions eq ON eq.question_id = sa.question_id AND eq.exam_id = ?
                  JOIN questions q ON q.id = sa.question_id
-                 JOIN question_options qo ON qo.id = sa.option_id AND qo.question_id = q.id
-                 WHERE sa.submission_id = ?
-                   AND q.skill IN ('listening', 'reading')
-                   AND qo.is_correct = 1
+                 JOIN question_options qo ON qo.id = sa.option_id
+                 WHERE sa.submission_id = ? AND qo.is_correct = 1
                  GROUP BY q.skill";
     $stmtScore = mysqli_prepare($conn, $sqlScore);
     mysqli_stmt_bind_param($stmtScore, 'ii', $examId, $submissionId);
     mysqli_stmt_execute($stmtScore);
-    $resScore = mysqli_stmt_get_result($stmtScore);
+    $res = mysqli_stmt_get_result($stmtScore);
 
-    $scores = [
-        'listening' => 0.0,
-        'reading' => 0.0,
-    ];
-
-    while ($row = mysqli_fetch_assoc($resScore)) {
-        $skill = (string) $row['skill'];
-        if (isset($scores[$skill])) {
-            $scores[$skill] = round((float) $row['total_points'], 2);
+    while ($r = mysqli_fetch_assoc($res)) {
+        if ($r['skill'] === 'listening') {
+            $listeningScore = (float) $r['diem'];
+        } elseif ($r['skill'] === 'reading') {
+            $readingScore = (float) $r['diem'];
         }
     }
 
+    // Cập nhật điểm và trạng thái đã nộp
     $sqlUpdate = "UPDATE submissions
                   SET status = 'submitted',
-                      submitted_at = COALESCE(submitted_at, NOW()),
+                      submitted_at = NOW(),
                       listening_score = ?,
                       reading_score = ?
                   WHERE id = ?";
     $stmtUpdate = mysqli_prepare($conn, $sqlUpdate);
-    mysqli_stmt_bind_param($stmtUpdate, 'ddi', $scores['listening'], $scores['reading'], $submissionId);
+    mysqli_stmt_bind_param($stmtUpdate, 'ddi', $listeningScore, $readingScore, $submissionId);
     mysqli_stmt_execute($stmtUpdate);
-
-    return [
-        'listening_score' => $scores['listening'],
-        'reading_score' => $scores['reading'],
-    ];
 }
 
-/**
- * Kiểm tra và lưu file ghi âm phần Nói vào uploads/speaking/.
- *
- * @return array{ok: bool, path?: string, error?: string}
- */
-function upload_speaking_audio(array $file, int $submissionId, int $questionId): array
+// Kiểm tra và lưu file ghi âm phần Nói
+function luu_file_noi(array $file, int $submissionId, int $questionId): array
 {
     if (!isset($file['error']) || $file['error'] === UPLOAD_ERR_NO_FILE) {
-        return ['ok' => false, 'error' => 'Vui lòng ghi âm hoặc chọn một file audio trước khi lưu.'];
+        return ['ok' => false, 'loi' => 'Bạn chưa ghi âm hoặc chọn file audio.'];
     }
 
-    if ($file['error'] !== UPLOAD_ERR_OK) {
-        return ['ok' => false, 'error' => 'Tải file ghi âm thất bại (mã lỗi ' . (int) $file['error'] . ').'];
+    if ($file['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($file['tmp_name'])) {
+        return ['ok' => false, 'loi' => 'Upload file thất bại, vui lòng thử lại.'];
     }
 
-    $tmpName = (string) ($file['tmp_name'] ?? '');
-    if ($tmpName === '' || !is_uploaded_file($tmpName)) {
-        return ['ok' => false, 'error' => 'File tải lên không hợp lệ.'];
+    if ($file['size'] > 20 * 1024 * 1024) {
+        return ['ok' => false, 'loi' => 'File ghi âm không được vượt quá 20MB.'];
     }
 
-    $maxBytes = 20 * 1024 * 1024; // 20MB theo tài liệu phân tích
-    $size = (int) ($file['size'] ?? 0);
-    if ($size <= 0 || $size > $maxBytes) {
-        return ['ok' => false, 'error' => 'Dung lượng file ghi âm phải lớn hơn 0 và không vượt quá 20MB.'];
+    $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
+    $choPhep = ['webm', 'mp3', 'wav', 'ogg', 'm4a'];
+    if (!in_array($ext, $choPhep, true)) {
+        return ['ok' => false, 'loi' => 'Chỉ cho phép file .webm, .mp3, .wav, .ogg hoặc .m4a.'];
     }
 
-    $originalName = (string) ($file['name'] ?? '');
-    $ext = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
-    $allowedExts = ['webm', 'mp3', 'wav', 'ogg', 'm4a'];
-
-    if (!in_array($ext, $allowedExts, true)) {
-        return ['ok' => false, 'error' => 'Định dạng file không hợp lệ. Chỉ chấp nhận: .webm, .mp3, .wav, .ogg, .m4a.'];
+    $thuMuc = __DIR__ . '/../uploads/speaking';
+    if (!is_dir($thuMuc)) {
+        mkdir($thuMuc, 0775, true);
     }
 
-    $targetDir = __DIR__ . '/../uploads/speaking';
-    if (!is_dir($targetDir) && !mkdir($targetDir, 0775, true) && !is_dir($targetDir)) {
-        return ['ok' => false, 'error' => 'Không thể tạo thư mục lưu file ghi âm.'];
+    $tenFile = 'noi_' . $submissionId . '_' . $questionId . '_' . time() . '_' . rand(100, 999) . '.' . $ext;
+    $duongDanMoi = $thuMuc . '/' . $tenFile;
+
+    if (!move_uploaded_file($file['tmp_name'], $duongDanMoi)) {
+        return ['ok' => false, 'loi' => 'Không lưu được file lên máy chủ.'];
     }
 
-    $randomPart = bin2hex(random_bytes(6));
-    $fileName = sprintf('speaking_s%d_q%d_%s.%s', $submissionId, $questionId, $randomPart, $ext);
-    $destPath = $targetDir . '/' . $fileName;
-
-    if (!move_uploaded_file($tmpName, $destPath)) {
-        return ['ok' => false, 'error' => 'Không thể lưu file ghi âm lên máy chủ.'];
-    }
-
-    return [
-        'ok' => true,
-        'path' => 'uploads/speaking/' . $fileName,
-    ];
+    return ['ok' => true, 'path' => 'uploads/speaking/' . $tenFile];
 }

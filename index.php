@@ -3,520 +3,334 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/includes/auth.php';
 
-$isLoggedIn = is_logged_in();
-$role = current_role();
-$userId = (int) ($_SESSION['user_id'] ?? 0);
-
-$roleNames = [
-    'admin' => 'Quản trị viên',
-    'teacher' => 'Giảng viên',
-    'student' => 'Thí sinh',
-];
-
-// Dữ liệu hiển thị tùy theo phân quyền (1 trang chủ thống nhất)
-$publicExams = [];
-$studentRegistrations = [];
-$studentInfo = null;
-$teacherStats = ['total_registrations' => 0, 'total_submitted' => 0, 'pending_grading' => 0];
-$teacherSessions = [];
-$teacherSelectedSessionId = 0;
-$teacherSubmissions = [];
-$adminStats = ['total' => 0, 'students' => 0, 'teachers' => 0, 'locked' => 0];
-$adminRecentUsers = [];
-
-if (!$isLoggedIn) {
-    // Luồng 1.1: Khách thăm chỉ xem thông tin công khai (bảng exams)
-    try {
-        $res = mysqli_query(
-            $conn,
-            'SELECT id, title, description, duration_minutes FROM exams ORDER BY created_at DESC LIMIT 6'
-        );
-        if ($res) {
-            $publicExams = mysqli_fetch_all($res, MYSQLI_ASSOC);
-        }
-    } catch (mysqli_sql_exception $e) {
-        $publicExams = [];
-    }
-} elseif ($role === 'student') {
-    // Luồng 4.1: Thí sinh xem lịch thi và mã dự thi của chính mình
-    $stmtUser = mysqli_prepare($conn, 'SELECT full_name, student_code, email FROM users WHERE id = ?');
-    mysqli_stmt_bind_param($stmtUser, 'i', $userId);
-    mysqli_stmt_execute($stmtUser);
-    $studentInfo = mysqli_fetch_assoc(mysqli_stmt_get_result($stmtUser));
-
-    $sqlStudent = "SELECT r.id AS registration_id,
-                          r.exam_code,
-                          es.id AS session_id,
-                          es.session_name,
-                          es.room_name,
-                          es.start_time,
-                          es.end_time,
-                          e.title AS exam_title,
-                          e.duration_minutes,
-                          s.id AS submission_id,
-                          s.status AS submission_status,
-                          s.started_at,
-                          s.submitted_at,
-                          s.listening_score,
-                          s.reading_score,
-                          (SELECT COUNT(*) FROM grades g WHERE g.submission_id = s.id) AS graded_count
-                   FROM registrations r
-                   JOIN exam_sessions es ON es.id = r.session_id
-                   JOIN exams e ON e.id = es.exam_id
-                   LEFT JOIN submissions s ON s.registration_id = r.id
-                   WHERE r.user_id = ?
-                   ORDER BY es.start_time DESC, r.id DESC";
-    $stmtStudent = mysqli_prepare($conn, $sqlStudent);
-    mysqli_stmt_bind_param($stmtStudent, 'i', $userId);
-    mysqli_stmt_execute($stmtStudent);
-    $studentRegistrations = mysqli_fetch_all(mysqli_stmt_get_result($stmtStudent), MYSQLI_ASSOC);
-} elseif ($role === 'teacher') {
-    // Luồng 5.1: Giảng viên xem tổng quan 3 chỉ số và danh sách bài thi theo ca
-    $row1 = mysqli_fetch_assoc(mysqli_query($conn, 'SELECT COUNT(*) AS cnt FROM registrations'));
-    $row2 = mysqli_fetch_assoc(mysqli_query($conn, "SELECT COUNT(*) AS cnt FROM submissions WHERE status = 'submitted'"));
-    $row3 = mysqli_fetch_assoc(mysqli_query(
-        $conn,
-        "SELECT COUNT(*) AS cnt
-         FROM submissions s
-         WHERE s.status = 'submitted'
-           AND (SELECT COUNT(*) FROM grades g WHERE g.submission_id = s.id AND g.skill IN ('writing','speaking')) < 2"
-    ));
-
-    $teacherStats = [
-        'total_registrations' => (int) ($row1['cnt'] ?? 0),
-        'total_submitted' => (int) ($row2['cnt'] ?? 0),
-        'pending_grading' => (int) ($row3['cnt'] ?? 0),
-    ];
-
-    $resSessions = mysqli_query($conn, 'SELECT id, session_name, room_name FROM exam_sessions ORDER BY start_time DESC');
-    if ($resSessions) {
-        $teacherSessions = mysqli_fetch_all($resSessions, MYSQLI_ASSOC);
-    }
-
-    $teacherSelectedSessionId = isset($_GET['session_id']) ? (int) $_GET['session_id'] : 0;
-
-    $sqlList = "SELECT r.exam_code,
-                       u.full_name AS student_name,
-                       u.student_code,
-                       es.session_name,
-                       s.id AS submission_id,
-                       s.status AS submission_status,
-                       s.listening_score,
-                       s.reading_score,
-                       gw.total_score AS writing_score,
-                       gs.total_score AS speaking_score
-                FROM registrations r
-                JOIN users u ON u.id = r.user_id
-                JOIN exam_sessions es ON es.id = r.session_id
-                LEFT JOIN submissions s ON s.registration_id = r.id
-                LEFT JOIN grades gw ON gw.submission_id = s.id AND gw.skill = 'writing'
-                LEFT JOIN grades gs ON gs.submission_id = s.id AND gs.skill = 'speaking'";
-    if ($teacherSelectedSessionId > 0) {
-        $sqlList .= ' WHERE es.id = ? ORDER BY r.exam_code ASC LIMIT 30';
-        $stmtList = mysqli_prepare($conn, $sqlList);
-        mysqli_stmt_bind_param($stmtList, 'i', $teacherSelectedSessionId);
-        mysqli_stmt_execute($stmtList);
-        $teacherSubmissions = mysqli_fetch_all(mysqli_stmt_get_result($stmtList), MYSQLI_ASSOC);
-    } else {
-        $sqlList .= ' ORDER BY es.start_time DESC, r.exam_code ASC LIMIT 30';
-        $resList = mysqli_query($conn, $sqlList);
-        if ($resList) {
-            $teacherSubmissions = mysqli_fetch_all($resList, MYSQLI_ASSOC);
-        }
-    }
-} elseif ($role === 'admin') {
-    // Tổng quan tài khoản cho Admin
-    $rowAdmin = mysqli_fetch_assoc(mysqli_query(
-        $conn,
-        "SELECT COUNT(*) AS total,
-                SUM(role = 'student') AS students,
-                SUM(role = 'teacher') AS teachers,
-                SUM(is_active = 0) AS locked
-         FROM users"
-    ));
-    $adminStats = [
-        'total' => (int) ($rowAdmin['total'] ?? 0),
-        'students' => (int) ($rowAdmin['students'] ?? 0),
-        'teachers' => (int) ($rowAdmin['teachers'] ?? 0),
-        'locked' => (int) ($rowAdmin['locked'] ?? 0),
-    ];
-
-    $resUsers = mysqli_query(
-        $conn,
-        'SELECT id, username, full_name, email, student_code, role, is_active, created_at
-         FROM users
-         ORDER BY created_at DESC, id DESC
-         LIMIT 10'
-    );
-    if ($resUsers) {
-        $adminRecentUsers = mysqli_fetch_all($resUsers, MYSQLI_ASSOC);
-    }
-}
-
 $pageTitle = 'Trang chủ';
 require __DIR__ . '/includes/header.php';
 ?>
 
-<?php if (!$isLoggedIn): ?>
-    <!-- ==================== TRANG CHỦ DÀNH CHO KHÁCH ==================== -->
-    <section class="hero">
-        <h1>Hệ thống Thi thử Tiếng Anh Trực tuyến (4 Kỹ năng)</h1>
-        <p>
-            Website mô phỏng kỳ thi tiếng Anh trực tuyến gồm đủ 4 kỹ năng:
-            <strong>Nghe (Listening), Đọc (Reading), Viết (Writing) và Nói (Speaking)</strong>.
-            Đăng ký tài khoản thí sinh để xem lịch thi, làm bài trực tuyến và nhận kết quả chấm điểm.
-        </p>
-        <div class="actions-row">
-            <a href="<?= e(app_url('register.php')) ?>" class="btn">Đăng ký tài khoản Thí sinh</a>
-            <a href="<?= e(app_url('login.php')) ?>" class="btn btn-outline">Đăng nhập</a>
-        </div>
-    </section>
+<?php if (!is_logged_in()): ?>
+    <?php
+    // Khách thăm: chỉ lấy thông tin công khai của các đề thi
+    $dsDeThi = [];
+    $res = mysqli_query($conn, 'SELECT id, title, description, duration_minutes FROM exams ORDER BY created_at DESC LIMIT 6');
+    if ($res) {
+        $dsDeThi = mysqli_fetch_all($res, MYSQLI_ASSOC);
+    }
+    ?>
 
-    <section class="section">
-        <h2 class="section-title">Cấu trúc bài thi 4 kỹ năng</h2>
-        <div class="grid-2">
-            <div class="card">
-                <h3>1. Nghe (Listening)</h3>
-                <p>Nghe đoạn hội thoại/bài nói trực tiếp trên trình duyệt (giới hạn 2 lượt phát) và chọn đáp án trắc nghiệm.</p>
-                <p class="meta">Chấm điểm tự động ngay khi nộp bài.</p>
-            </div>
-            <div class="card">
-                <h3>2. Đọc (Reading)</h3>
-                <p>Đọc đoạn văn tiếng Anh và trả lời câu hỏi trắc nghiệm hiểu nội dung.</p>
-                <p class="meta">Chấm điểm tự động ngay khi nộp bài.</p>
-            </div>
-            <div class="card">
-                <h3>3. Viết (Writing)</h3>
-                <p>Nhập bài viết trực tiếp, tự động đếm số từ theo thời gian thực và cho phép lưu nháp trước khi nộp.</p>
-                <p class="meta">Giảng viên chấm theo 4 tiêu chí (thang 10).</p>
-            </div>
-            <div class="card">
-                <h3>4. Nói (Speaking)</h3>
-                <p>Ghi âm trực tiếp bằng micro trên trình duyệt, nghe lại bản ghi hoặc tải lên file audio dự phòng.</p>
-                <p class="meta">Giảng viên chấm theo 4 tiêu chí (thang 10).</p>
-            </div>
+    <div class="card">
+        <h1>Website Thi thử Tiếng Anh Trực tuyến (4 Kỹ năng)</h1>
+        <p>Hệ thống mô phỏng kỳ thi tiếng Anh online gồm 4 kỹ năng: <strong>Nghe, Đọc, Viết và Nói</strong>.</p>
+        <div class="hang">
+            <a class="btn" href="<?= e(app_url('register.php')) ?>">Đăng ký tài khoản Thí sinh</a>
+            <a class="btn btn-phu" href="<?= e(app_url('login.php')) ?>">Đăng nhập</a>
         </div>
-    </section>
+    </div>
 
-    <section class="section">
-        <h2 class="section-title">Các đề thi công khai</h2>
-        <?php if ($publicExams === []): ?>
-            <div class="notice">
-                Hiện chưa có đề thi công khai nào. Vui lòng đăng nhập để xem lịch thi được phân công.
-            </div>
+    <div class="card">
+        <h2>Cấu trúc bài thi 4 kỹ năng</h2>
+        <ul>
+            <li><strong>1. Nghe (Listening):</strong> Nghe file audio (tối đa 2 lượt nghe) và chọn đáp án trắc nghiệm, chấm tự động.</li>
+            <li><strong>2. Đọc (Reading):</strong> Đọc đoạn văn và trả lời câu hỏi trắc nghiệm, chấm tự động.</li>
+            <li><strong>3. Viết (Writing):</strong> Nhập bài luận có đếm số từ và lưu nháp, giảng viên chấm theo 4 tiêu chí.</li>
+            <li><strong>4. Nói (Speaking):</strong> Ghi âm trực tiếp bằng micro hoặc tải file audio, giảng viên chấm theo 4 tiêu chí.</li>
+        </ul>
+    </div>
+
+    <div class="card">
+        <h2>Danh sách đề thi công khai</h2>
+        <?php if (empty($dsDeThi)): ?>
+            <p>Hiện chưa có đề thi công khai nào.</p>
         <?php else: ?>
-            <div class="grid-2">
-                <?php foreach ($publicExams as $exam): ?>
-                    <div class="card">
-                        <h3><?= e($exam['title']) ?></h3>
-                        <p><?= e($exam['description'] ?: 'Đề thi thử tiếng Anh tổng hợp 4 kỹ năng Nghe, Đọc, Viết, Nói.') ?></p>
-                        <p class="meta">Thời lượng làm bài: <strong><?= (int) $exam['duration_minutes'] ?> phút</strong></p>
-                    </div>
-                <?php endforeach; ?>
-            </div>
-        <?php endif; ?>
-    </section>
-
-    <section class="section">
-        <h2 class="section-title">Hướng dẫn tham gia dự thi</h2>
-        <ol class="steps-list">
-            <li>Đăng ký tài khoản Thí sinh và đăng nhập vào hệ thống.</li>
-            <li>Xem lịch thi, phòng thi và mã dự thi (SBD) ngay trên Trang chủ.</li>
-            <li>Bấm <strong>Vào phòng thi</strong> trong khung giờ mở ca để làm bài 4 kỹ năng.</li>
-            <li>Nộp bài để xem ngay điểm Nghe – Đọc và theo dõi điểm chấm Viết – Nói cùng nhận xét của giảng viên.</li>
-        </ol>
-    </section>
-
-<?php elseif ($role === 'student'): ?>
-    <!-- ==================== TRANG CHỦ DÀNH CHO THÍ SINH ==================== -->
-    <section class="hero">
-        <h1>Xin chào, <?= e($_SESSION['full_name']) ?></h1>
-        <p>
-            Vai trò: <strong><?= e($roleNames[$role]) ?></strong>
-            <?php if (!empty($studentInfo['student_code'])): ?>
-                | Mã sinh viên: <strong><?= e($studentInfo['student_code']) ?></strong>
-            <?php endif; ?>
-        </p>
-        <p style="margin-bottom: 0;">
-            Theo dõi lịch thi và mã dự thi bên dưới. Bạn chỉ có thể vào phòng thi khi ca thi đang mở và chưa nộp bài.
-        </p>
-    </section>
-
-    <section class="section">
-        <h2 class="section-title">Lịch thi và mã dự thi của tôi</h2>
-        <?php if ($studentRegistrations === []): ?>
-            <div class="notice">
-                Bạn chưa được xếp vào ca thi nào. Vui lòng liên hệ giảng viên để được gán vào ca thi.
-            </div>
-        <?php else: ?>
-            <?php $nowTs = time(); ?>
-            <div class="table-wrap">
-                <table class="table">
-                    <thead>
-                        <tr>
-                            <th>Mã dự thi</th>
-                            <th>Ca thi &amp; Đề thi</th>
-                            <th>Phòng thi</th>
-                            <th>Thời gian mở – đóng</th>
-                            <th>Thời lượng</th>
-                            <th>Trạng thái</th>
-                            <th>Thao tác</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <?php foreach ($studentRegistrations as $reg): ?>
-                            <?php
-                            $startTs = strtotime((string) $reg['start_time']);
-                            $endTs = strtotime((string) $reg['end_time']);
-                            $subId = $reg['submission_id'] !== null ? (int) $reg['submission_id'] : 0;
-                            $subStatus = (string) ($reg['submission_status'] ?? '');
-
-                            if ($subStatus === 'submitted') {
-                                $statusLabel = 'Đã nộp bài';
-                                $badgeClass = 'badge-submitted';
-                                $canEnter = false;
-                            } elseif ($nowTs < $startTs) {
-                                $statusLabel = 'Chưa mở';
-                                $badgeClass = 'badge-upcoming';
-                                $canEnter = false;
-                            } elseif ($nowTs > $endTs) {
-                                $statusLabel = $subStatus === 'in_progress' ? 'Hết giờ làm bài' : 'Đã đóng';
-                                $badgeClass = 'badge-closed';
-                                $canEnter = ($subStatus === 'in_progress');
-                            } else {
-                                $statusLabel = $subStatus === 'in_progress' ? 'Đang làm bài' : 'Đang mở';
-                                $badgeClass = $subStatus === 'in_progress' ? 'badge-progress' : 'badge-open';
-                                $canEnter = true;
-                            }
-                            ?>
-                            <tr>
-                                <td><strong><?= e($reg['exam_code']) ?></strong></td>
-                                <td>
-                                    <strong><?= e($reg['session_name']) ?></strong><br>
-                                    <span class="meta"><?= e($reg['exam_title']) ?></span>
-                                </td>
-                                <td><?= e($reg['room_name']) ?></td>
-                                <td>
-                                    <?= e(format_datetime_vn($reg['start_time'])) ?><br>
-                                    đến <?= e(format_datetime_vn($reg['end_time'])) ?>
-                                </td>
-                                <td><?= (int) $reg['duration_minutes'] ?> phút</td>
-                                <td>
-                                    <span class="badge <?= e($badgeClass) ?>"><?= e($statusLabel) ?></span>
-                                    <?php if ($subStatus === 'submitted'): ?>
-                                        <div class="meta">
-                                            Nghe: <?= e($reg['listening_score'] ?? '-') ?> | Đọc: <?= e($reg['reading_score'] ?? '-') ?>
-                                        </div>
-                                    <?php endif; ?>
-                                </td>
-                                <td>
-                                    <?php if ($subStatus === 'submitted' && $subId > 0): ?>
-                                        <a href="<?= e(app_url('student/result.php?submission_id=' . $subId)) ?>" class="btn btn-sm btn-outline">
-                                            Xem kết quả
-                                        </a>
-                                    <?php elseif ($canEnter): ?>
-                                        <a href="<?= e(app_url('student/exam_room.php?session_id=' . (int) $reg['session_id'])) ?>" class="btn btn-sm btn-success">
-                                            <?= $subStatus === 'in_progress' ? 'Tiếp tục thi' : 'Vào phòng thi' ?>
-                                        </a>
-                                    <?php else: ?>
-                                        <span class="meta">Không khả dụng</span>
-                                    <?php endif; ?>
-                                </td>
-                            </tr>
-                        <?php endforeach; ?>
-                    </tbody>
-                </table>
-            </div>
-        <?php endif; ?>
-    </section>
-
-    <section class="section">
-        <h2 class="section-title">Lưu ý trước khi vào phòng thi</h2>
-        <ol class="steps-list">
-            <li>Bài thi gồm 4 kỹ năng: <strong>Nghe, Đọc, Viết, Nói</strong>. Nhớ bấm nút <strong>Lưu</strong> ở từng kỹ năng sau khi làm.</li>
-            <li>Phần Nghe giới hạn tối đa <strong>2 lượt nghe</strong> cho mỗi file audio.</li>
-            <li>Phần Viết có đếm số từ tự động; Phần Nói hỗ trợ ghi âm trực tiếp bằng micro hoặc tải file audio dự phòng (tối đa 20MB).</li>
-            <li>Khi đồng hồ đếm ngược về 0, hệ thống sẽ tự động nộp bài và chốt điểm Nghe – Đọc.</li>
-        </ol>
-    </section>
-
-<?php elseif ($role === 'teacher'): ?>
-    <!-- ==================== TRANG CHỦ DÀNH CHO GIẢNG VIÊN ==================== -->
-    <section class="hero">
-        <h1>Xin chào, <?= e($_SESSION['full_name']) ?></h1>
-        <p>Vai trò: <strong><?= e($roleNames[$role]) ?></strong> – Quản lý ngân hàng câu hỏi, đề thi, ca thi và chấm bài Viết / Nói.</p>
-        <div class="actions-row">
-            <?php foreach (role_menu('teacher') as $label => $path): ?>
-                <a href="<?= e(app_url($path)) ?>" class="btn btn-sm btn-outline"><?= e($label) ?></a>
-            <?php endforeach; ?>
-        </div>
-    </section>
-
-    <section class="section">
-        <h2 class="section-title">Tổng quan kỳ thi</h2>
-        <div class="grid-3">
-            <div class="stat-card">
-                <p class="stat-label">Thí sinh đã xếp ca</p>
-                <p class="stat-value"><?= $teacherStats['total_registrations'] ?></p>
-            </div>
-            <div class="stat-card">
-                <p class="stat-label">Bài thi đã nộp</p>
-                <p class="stat-value"><?= $teacherStats['total_submitted'] ?></p>
-            </div>
-            <div class="stat-card">
-                <p class="stat-label">Bài đang chờ chấm Viết/Nói</p>
-                <p class="stat-value"><?= $teacherStats['pending_grading'] ?></p>
-            </div>
-        </div>
-    </section>
-
-    <section class="section">
-        <h2 class="section-title">Danh sách bài thi theo ca</h2>
-        <form method="GET" action="<?= e(app_url('index.php')) ?>" class="filter-bar">
-            <label>
-                Lọc theo ca thi
-                <select name="session_id">
-                    <option value="0">-- Tất cả ca thi --</option>
-                    <?php foreach ($teacherSessions as $sess): ?>
-                        <option value="<?= (int) $sess['id'] ?>" <?= $teacherSelectedSessionId === (int) $sess['id'] ? 'selected' : '' ?>>
-                            <?= e($sess['session_name'] . ' (' . $sess['room_name'] . ')') ?>
-                        </option>
-                    <?php endforeach; ?>
-                </select>
-            </label>
-            <button type="submit" class="btn btn-sm">Lọc</button>
-        </form>
-
-        <?php if ($teacherSubmissions === []): ?>
-            <div class="notice">Chưa có thí sinh nào trong ca thi này.</div>
-        <?php else: ?>
-            <div class="table-wrap">
-                <table class="table">
-                    <thead>
-                        <tr>
-                            <th>Mã dự thi</th>
-                            <th>Thí sinh</th>
-                            <th>Ca thi</th>
-                            <th>Trạng thái</th>
-                            <th>Nghe / Đọc</th>
-                            <th>Viết / Nói</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <?php foreach ($teacherSubmissions as $row): ?>
-                            <?php
-                            $st = (string) ($row['submission_status'] ?? '');
-                            if ($st === 'submitted') {
-                                $stLabel = 'Đã nộp';
-                                $stClass = 'badge-submitted';
-                            } elseif ($st === 'in_progress') {
-                                $stLabel = 'Đang làm';
-                                $stClass = 'badge-progress';
-                            } else {
-                                $stLabel = 'Chưa vào thi';
-                                $stClass = 'badge-closed';
-                            }
-                            ?>
-                            <tr>
-                                <td><strong><?= e($row['exam_code']) ?></strong></td>
-                                <td>
-                                    <?= e($row['student_name']) ?>
-                                    <?php if (!empty($row['student_code'])): ?>
-                                        <br><span class="meta">MSV: <?= e($row['student_code']) ?></span>
-                                    <?php endif; ?>
-                                </td>
-                                <td><?= e($row['session_name']) ?></td>
-                                <td><span class="badge <?= e($stClass) ?>"><?= e($stLabel) ?></span></td>
-                                <td>
-                                    <?php if ($st === 'submitted'): ?>
-                                        Nghe: <strong><?= e($row['listening_score'] ?? '0') ?></strong> |
-                                        Đọc: <strong><?= e($row['reading_score'] ?? '0') ?></strong>
-                                    <?php else: ?>
-                                        -
-                                    <?php endif; ?>
-                                </td>
-                                <td>
-                                    <?php if ($st === 'submitted'): ?>
-                                        Viết: <?= $row['writing_score'] !== null ? '<strong>' . e($row['writing_score']) . '</strong>' : 'Chờ chấm' ?> |
-                                        Nói: <?= $row['speaking_score'] !== null ? '<strong>' . e($row['speaking_score']) . '</strong>' : 'Chờ chấm' ?>
-                                    <?php else: ?>
-                                        -
-                                    <?php endif; ?>
-                                </td>
-                            </tr>
-                        <?php endforeach; ?>
-                    </tbody>
-                </table>
-            </div>
-        <?php endif; ?>
-    </section>
-
-<?php elseif ($role === 'admin'): ?>
-    <!-- ==================== TRANG CHỦ DÀNH CHO ADMIN ==================== -->
-    <section class="hero">
-        <h1>Xin chào, <?= e($_SESSION['full_name']) ?></h1>
-        <p>Vai trò: <strong><?= e($roleNames[$role]) ?></strong> – Quản lý tài khoản Thí sinh và Giảng viên trong hệ thống.</p>
-        <div class="actions-row">
-            <a href="<?= e(app_url('admin/users.php')) ?>" class="btn btn-sm">Quản lý tài khoản</a>
-            <a href="<?= e(app_url('admin/user_form.php')) ?>" class="btn btn-sm btn-outline">Thêm tài khoản mới</a>
-        </div>
-    </section>
-
-    <section class="section">
-        <h2 class="section-title">Thống kê tài khoản</h2>
-        <div class="grid-4">
-            <div class="stat-card">
-                <p class="stat-label">Tổng tài khoản</p>
-                <p class="stat-value"><?= $adminStats['total'] ?></p>
-            </div>
-            <div class="stat-card">
-                <p class="stat-label">Thí sinh</p>
-                <p class="stat-value"><?= $adminStats['students'] ?></p>
-            </div>
-            <div class="stat-card">
-                <p class="stat-label">Giảng viên</p>
-                <p class="stat-value"><?= $adminStats['teachers'] ?></p>
-            </div>
-            <div class="stat-card">
-                <p class="stat-label">Đang bị khóa</p>
-                <p class="stat-value"><?= $adminStats['locked'] ?></p>
-            </div>
-        </div>
-    </section>
-
-    <section class="section">
-        <h2 class="section-title">Tài khoản gần đây</h2>
-        <div class="table-wrap">
-            <table class="table">
+            <table class="bang">
                 <thead>
                     <tr>
-                        <th>Tên đăng nhập</th>
-                        <th>Họ và tên</th>
-                        <th>Email</th>
-                        <th>Vai trò</th>
-                        <th>Trạng thái</th>
+                        <th>Tên đề thi</th>
+                        <th>Mô tả</th>
+                        <th>Thời lượng</th>
                     </tr>
                 </thead>
                 <tbody>
-                    <?php foreach ($adminRecentUsers as $u): ?>
+                    <?php foreach ($dsDeThi as $de): ?>
                         <tr>
-                            <td><strong><?= e($u['username']) ?></strong></td>
-                            <td><?= e($u['full_name']) ?></td>
-                            <td><?= e($u['email']) ?></td>
-                            <td><?= e($roleNames[$u['role']] ?? $u['role']) ?></td>
+                            <td><strong><?= e($de['title']) ?></strong></td>
+                            <td><?= e($de['description'] ?: 'Đề thi thử 4 kỹ năng') ?></td>
+                            <td><?= (int) $de['duration_minutes'] ?> phút</td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        <?php endif; ?>
+    </div>
+
+<?php elseif ($_SESSION['role'] === 'student'): ?>
+    <?php
+    // Thí sinh: lấy danh sách ca thi mình được gán
+    $userId = (int) $_SESSION['user_id'];
+    $sql = "SELECT r.exam_code,
+                   es.id AS session_id,
+                   es.session_name,
+                   es.room_name,
+                   es.start_time,
+                   es.end_time,
+                   e.title AS exam_title,
+                   e.duration_minutes,
+                   s.id AS submission_id,
+                   s.status AS submission_status,
+                   s.listening_score,
+                   s.reading_score
+            FROM registrations r
+            JOIN exam_sessions es ON es.id = r.session_id
+            JOIN exams e ON e.id = es.exam_id
+            LEFT JOIN submissions s ON s.registration_id = r.id
+            WHERE r.user_id = ?
+            ORDER BY es.start_time DESC";
+    $stmt = mysqli_prepare($conn, $sql);
+    mysqli_stmt_bind_param($stmt, 'i', $userId);
+    mysqli_stmt_execute($stmt);
+    $dsCaThi = mysqli_fetch_all(mysqli_stmt_get_result($stmt), MYSQLI_ASSOC);
+    $bayGio = time();
+    ?>
+
+    <div class="card">
+        <h2>Xin chào thí sinh <?= e($_SESSION['full_name']) ?></h2>
+        <p>Xem lịch thi và mã dự thi của bạn bên dưới. Chỉ vào thi khi ca đang mở.</p>
+    </div>
+
+    <div class="card">
+        <h3>Lịch thi của tôi</h3>
+        <?php if (empty($dsCaThi)): ?>
+            <p>Bạn chưa được xếp vào ca thi nào.</p>
+        <?php else: ?>
+            <table class="bang">
+                <thead>
+                    <tr>
+                        <th>Mã dự thi</th>
+                        <th>Ca thi / Đề thi</th>
+                        <th>Phòng</th>
+                        <th>Thời gian</th>
+                        <th>Trạng thái</th>
+                        <th>Thao tác</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach ($dsCaThi as $ca): ?>
+                        <?php
+                        $mo = strtotime($ca['start_time']);
+                        $dong = strtotime($ca['end_time']);
+                        $subId = (int) ($ca['submission_id'] ?? 0);
+                        $subStatus = (string) ($ca['submission_status'] ?? '');
+
+                        if ($subStatus === 'submitted') {
+                            $trangThai = 'Đã nộp bài';
+                        } elseif ($bayGio < $mo) {
+                            $trangThai = 'Chưa mở';
+                        } elseif ($bayGio > $dong) {
+                            $trangThai = 'Đã đóng';
+                        } elseif ($subStatus === 'in_progress') {
+                            $trangThai = 'Đang làm bài';
+                        } else {
+                            $trangThai = 'Đang mở';
+                        }
+                        ?>
+                        <tr>
+                            <td><strong><?= e($ca['exam_code']) ?></strong></td>
                             <td>
-                                <?php if ((int) $u['is_active'] === 1): ?>
-                                    <span class="badge badge-open">Hoạt động</span>
+                                <strong><?= e($ca['session_name']) ?></strong><br>
+                                <span class="ghi-chu"><?= e($ca['exam_title']) ?> (<?= (int) $ca['duration_minutes'] ?> phút)</span>
+                            </td>
+                            <td><?= e($ca['room_name']) ?></td>
+                            <td>
+                                <?= date('d/m/Y H:i', $mo) ?><br>
+                                đến <?= date('d/m/Y H:i', $dong) ?>
+                            </td>
+                            <td>
+                                <strong><?= e($trangThai) ?></strong>
+                                <?php if ($subStatus === 'submitted'): ?>
+                                    <br><span class="ghi-chu">Nghe: <?= e($ca['listening_score']) ?> | Đọc: <?= e($ca['reading_score']) ?></span>
+                                <?php endif; ?>
+                            </td>
+                            <td>
+                                <?php if ($subStatus === 'submitted'): ?>
+                                    <a class="btn btn-phu" href="<?= e(app_url('student/result.php?submission_id=' . $subId)) ?>">Xem kết quả</a>
+                                <?php elseif ($trangThai === 'Đang mở' || $trangThai === 'Đang làm bài'): ?>
+                                    <a class="btn btn-xanh" href="<?= e(app_url('student/exam_room.php?session_id=' . (int) $ca['session_id'])) ?>">
+                                        <?= $subStatus === 'in_progress' ? 'Tiếp tục thi' : 'Vào phòng thi' ?>
+                                    </a>
                                 <?php else: ?>
-                                    <span class="badge badge-locked">Đã khóa</span>
+                                    <span class="ghi-chu">-</span>
                                 <?php endif; ?>
                             </td>
                         </tr>
                     <?php endforeach; ?>
                 </tbody>
             </table>
+        <?php endif; ?>
+    </div>
+
+<?php elseif ($_SESSION['role'] === 'teacher'): ?>
+    <?php
+    // Giảng viên: thống kê 3 chỉ số và danh sách bài thi theo ca
+    $tongThiSinh = (int) mysqli_fetch_row(mysqli_query($conn, 'SELECT COUNT(*) FROM registrations'))[0];
+    $daNop = (int) mysqli_fetch_row(mysqli_query($conn, "SELECT COUNT(*) FROM submissions WHERE status = 'submitted'"))[0];
+    $choCham = (int) mysqli_fetch_row(mysqli_query(
+        $conn,
+        "SELECT COUNT(*) FROM submissions s
+         WHERE s.status = 'submitted'
+         AND (SELECT COUNT(*) FROM grades g WHERE g.submission_id = s.id) < 2"
+    ))[0];
+
+    $dsCa = mysqli_fetch_all(mysqli_query($conn, 'SELECT id, session_name, room_name FROM exam_sessions ORDER BY start_time DESC'), MYSQLI_ASSOC);
+    $caChon = isset($_GET['session_id']) ? (int) $_GET['session_id'] : 0;
+
+    $sqlBai = "SELECT r.exam_code, u.full_name, es.session_name,
+                      s.status, s.listening_score, s.reading_score,
+                      gw.total_score AS diem_viet, gs.total_score AS diem_noi
+               FROM registrations r
+               JOIN users u ON u.id = r.user_id
+               JOIN exam_sessions es ON es.id = r.session_id
+               LEFT JOIN submissions s ON s.registration_id = r.id
+               LEFT JOIN grades gw ON gw.submission_id = s.id AND gw.skill = 'writing'
+               LEFT JOIN grades gs ON gs.submission_id = s.id AND gs.skill = 'speaking'";
+    if ($caChon > 0) {
+        $sqlBai .= ' WHERE es.id = ? ORDER BY r.exam_code ASC';
+        $stmtBai = mysqli_prepare($conn, $sqlBai);
+        mysqli_stmt_bind_param($stmtBai, 'i', $caChon);
+        mysqli_stmt_execute($stmtBai);
+        $dsBai = mysqli_fetch_all(mysqli_stmt_get_result($stmtBai), MYSQLI_ASSOC);
+    } else {
+        $sqlBai .= ' ORDER BY es.start_time DESC, r.exam_code ASC LIMIT 20';
+        $dsBai = mysqli_fetch_all(mysqli_query($conn, $sqlBai), MYSQLI_ASSOC);
+    }
+    ?>
+
+    <div class="card">
+        <h2>Xin chào giảng viên <?= e($_SESSION['full_name']) ?></h2>
+        <div class="hang">
+            <?php foreach (role_menu('teacher') as $ten => $link): ?>
+                <a class="btn btn-phu" href="<?= e(app_url($link)) ?>"><?= e($ten) ?></a>
+            <?php endforeach; ?>
         </div>
-    </section>
+    </div>
+
+    <div class="card">
+        <h3>Tổng quan kỳ thi</h3>
+        <ul>
+            <li>Tổng số thí sinh đã xếp ca: <strong><?= $tongThiSinh ?></strong></li>
+            <li>Số bài thi đã nộp: <strong><?= $daNop ?></strong></li>
+            <li>Số bài đang chờ chấm Viết / Nói: <strong><?= $choCham ?></strong></li>
+        </ul>
+    </div>
+
+    <div class="card">
+        <h3>Danh sách bài thi theo ca</h3>
+        <form method="GET" action="<?= e(app_url('index.php')) ?>" class="hang">
+            <select name="session_id" style="width: auto;">
+                <option value="0">-- Tất cả ca thi --</option>
+                <?php foreach ($dsCa as $ca): ?>
+                    <option value="<?= (int) $ca['id'] ?>" <?= $caChon === (int) $ca['id'] ? 'selected' : '' ?>>
+                        <?= e($ca['session_name']) ?> (<?= e($ca['room_name']) ?>)
+                    </option>
+                <?php endforeach; ?>
+            </select>
+            <button type="submit">Lọc</button>
+        </form>
+
+        <table class="bang">
+            <thead>
+                <tr>
+                    <th>Mã dự thi</th>
+                    <th>Thí sinh</th>
+                    <th>Ca thi</th>
+                    <th>Trạng thái</th>
+                    <th>Nghe / Đọc</th>
+                    <th>Viết / Nói</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php foreach ($dsBai as $b): ?>
+                    <tr>
+                        <td><strong><?= e($b['exam_code']) ?></strong></td>
+                        <td><?= e($b['full_name']) ?></td>
+                        <td><?= e($b['session_name']) ?></td>
+                        <td>
+                            <?php
+                            if ($b['status'] === 'submitted') {
+                                echo 'Đã nộp';
+                            } elseif ($b['status'] === 'in_progress') {
+                                echo 'Đang làm';
+                            } else {
+                                echo 'Chưa thi';
+                            }
+                            ?>
+                        </td>
+                        <td><?= $b['status'] === 'submitted' ? e($b['listening_score']) . ' / ' . e($b['reading_score']) : '-' ?></td>
+                        <td>
+                            <?php if ($b['status'] === 'submitted'): ?>
+                                <?= $b['diem_viet'] !== null ? e($b['diem_viet']) : 'Chờ chấm' ?> /
+                                <?= $b['diem_noi'] !== null ? e($b['diem_noi']) : 'Chờ chấm' ?>
+                            <?php else: ?>
+                                -
+                            <?php endif; ?>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+    </div>
+
+<?php elseif ($_SESSION['role'] === 'admin'): ?>
+    <?php
+    // Admin: thống kê nhanh tài khoản và danh sách tài khoản gần đây
+    $tongTk = (int) mysqli_fetch_row(mysqli_query($conn, 'SELECT COUNT(*) FROM users'))[0];
+    $soThiSinh = (int) mysqli_fetch_row(mysqli_query($conn, "SELECT COUNT(*) FROM users WHERE role = 'student'"))[0];
+    $soGv = (int) mysqli_fetch_row(mysqli_query($conn, "SELECT COUNT(*) FROM users WHERE role = 'teacher'"))[0];
+    $biKhoa = (int) mysqli_fetch_row(mysqli_query($conn, 'SELECT COUNT(*) FROM users WHERE is_active = 0'))[0];
+    $dsUser = mysqli_fetch_all(mysqli_query($conn, 'SELECT username, full_name, email, role, is_active FROM users ORDER BY id DESC LIMIT 10'), MYSQLI_ASSOC);
+    ?>
+
+    <div class="card">
+        <h2>Xin chào quản trị viên <?= e($_SESSION['full_name']) ?></h2>
+        <div class="hang">
+            <a class="btn" href="<?= e(app_url('admin/users.php')) ?>">Quản lý tài khoản</a>
+            <a class="btn btn-phu" href="<?= e(app_url('admin/user_form.php')) ?>">Thêm tài khoản mới</a>
+        </div>
+    </div>
+
+    <div class="card">
+        <h3>Thống kê tài khoản</h3>
+        <ul>
+            <li>Tổng số tài khoản: <strong><?= $tongTk ?></strong></li>
+            <li>Thí sinh: <strong><?= $soThiSinh ?></strong></li>
+            <li>Giảng viên: <strong><?= $soGv ?></strong></li>
+            <li>Tài khoản bị khóa: <strong><?= $biKhoa ?></strong></li>
+        </ul>
+    </div>
+
+    <div class="card">
+        <h3>Danh sách tài khoản gần đây</h3>
+        <table class="bang">
+            <thead>
+                <tr>
+                    <th>Tên đăng nhập</th>
+                    <th>Họ tên</th>
+                    <th>Email</th>
+                    <th>Vai trò</th>
+                    <th>Trạng thái</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php foreach ($dsUser as $u): ?>
+                    <tr>
+                        <td><strong><?= e($u['username']) ?></strong></td>
+                        <td><?= e($u['full_name']) ?></td>
+                        <td><?= e($u['email']) ?></td>
+                        <td><?= e($u['role']) ?></td>
+                        <td><?= (int) $u['is_active'] === 1 ? 'Hoạt động' : 'Bị khóa' ?></td>
+                    </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+    </div>
 <?php endif; ?>
 
 <?php require __DIR__ . '/includes/footer.php'; ?>
