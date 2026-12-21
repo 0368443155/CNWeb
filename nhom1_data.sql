@@ -264,3 +264,13 @@ In conclusion, I think the advantages of school uniforms are greater than the di
 INSERT INTO `grades` (`submission_id`, `skill`, `grader_id`, `score_task`, `score_organization`, `score_vocabulary`, `score_grammar`, `total_score`, `comment`) VALUES
 (1, 'writing',  2, 2.00, 2.00, 1.50, 2.00, 7.50, 'Bố cục rõ ràng, lập luận đủ ý. Cần dùng thêm từ nối và đa dạng cấu trúc câu.'),
 (1, 'speaking', 2, 2.00, 1.50, 2.00, 1.50, 7.00, 'Phát âm rõ, nói trôi chảy. Cần mở rộng ý và dùng từ vựng phong phú hơn.');
+
+-- -------------------------------------------------------------
+-- Gán part (phần thi) và group_key (nhóm câu dùng chung bài đọc/audio) cho câu mẫu
+-- -------------------------------------------------------------
+UPDATE questions SET part = 2, group_key = 'L2-01' WHERE id IN (1, 2, 3, 4);   -- Nghe Part 2: 4 câu cùng 1 đoạn hội thoại
+UPDATE questions SET part = 1, group_key = 'R-01'  WHERE id IN (5, 6, 7, 8);   -- Đọc: bài về thói quen đọc sách
+UPDATE questions SET part = 1, group_key = 'R-02'  WHERE id IN (11, 12);       -- Đọc: bài về xe đạp
+UPDATE questions SET part = 1 WHERE id = 13;                                   -- Viết Task 1: email
+UPDATE questions SET part = 2 WHERE id = 9;                                    -- Viết Task 2: bài luận
+UPDATE questions SET part = 3 WHERE id IN (10, 14);                            -- Nói Part 3: trình bày chủ đề

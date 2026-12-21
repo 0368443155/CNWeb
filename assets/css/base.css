@@ -1,20 +1,283 @@
+/* =============================================================
+   base.css – Giao diện chung cho toàn bộ trang (Nhóm 1)
+   Không cần thêm class vào PHP: các quy tắc bám theo thẻ HTML
+   (form, table, button, fieldset...) mà các trang đang dùng.
+   ============================================================= */
+
+/* ---------- Biến màu dùng chung ---------- */
+:root {
+    --primary: #1e40af;
+    --primary-dark: #1e3a8a;
+    --primary-light: #dbeafe;
+    --text: #1f2937;
+    --muted: #6b7280;
+    --border: #e5e7eb;
+    --bg: #f3f4f6;
+    --white: #ffffff;
+    --danger: #b91c1c;
+    --danger-bg: #fee2e2;
+    --success: #047857;
+    --success-bg: #d1fae5;
+    --radius: 10px;
+    --shadow: 0 1px 3px rgba(0, 0, 0, .06), 0 4px 12px rgba(0, 0, 0, .04);
+}
+
+/* ---------- Nền tảng ---------- */
 * { box-sizing: border-box; }
-body { margin: 0; font-family: system-ui, "Segoe UI", sans-serif; line-height: 1.6; color: #1f2937; background: #f3f4f6; }
-a { color: #1d4ed8; }
-.topbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 24px; padding: 12px 24px; background: #1e3a8a; color: #fff; }
-.topbar a { color: #fff; }
-.topbar nav { display: flex; flex-wrap: wrap; gap: 4px 18px; }
-.brand { font-weight: 700; text-decoration: none; }
-.container { max-width: 1000px; margin: 24px auto; padding: 0 20px; }
-.card { background: #fff; border: 1px solid #d1d5db; border-radius: 8px; padding: 24px; }
+
+body {
+    margin: 0;
+    font-family: system-ui, "Segoe UI", Roboto, Arial, sans-serif;
+    font-size: 15px;
+    line-height: 1.6;
+    color: var(--text);
+    background: var(--bg);
+}
+
+a { color: var(--primary); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+h1, h2, h3 { line-height: 1.3; margin: 0 0 16px; }
+h2 { font-size: 1.45rem; }
+h3 { font-size: 1.15rem; }
+
+/* ---------- Thanh trên cùng ---------- */
+.topbar {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px 24px;
+    padding: 12px 32px;
+    background: var(--primary-dark);
+    color: var(--white);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .15);
+}
+.topbar a { color: var(--white); }
+.topbar nav { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; }
+.topbar nav a { padding: 4px 10px; border-radius: 6px; }
+.topbar nav a:hover { background: rgba(255, 255, 255, .15); text-decoration: none; }
+.topbar nav span { opacity: .9; }
+.brand { font-size: 1.15rem; font-weight: 700; letter-spacing: .2px; }
+.brand:hover { text-decoration: none; }
+
+/* ---------- Khung nội dung ---------- */
+.container { max-width: 1360px; margin: 28px auto; padding: 0 20px; }
+
+.card {
+    background: var(--white);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 24px 28px;
+    box-shadow: var(--shadow);
+    overflow-x: auto;           /* bảng quá rộng thì cuộn ngang trong thẻ */
+}
+.card + .card { margin-top: 20px; }
 .card-narrow { max-width: 460px; margin: 0 auto; }
-.card h1 { margin: 0 0 16px; font-size: 1.5rem; }
-.field { margin-bottom: 14px; }
-.field label { display: block; margin-bottom: 4px; font-weight: 600; }
-.field input { width: 100%; padding: 9px 11px; font: inherit; border: 1px solid #9ca3af; border-radius: 6px; }
-.field .error { margin: 4px 0 0; color: #b91c1c; font-size: .9rem; }
-.btn { padding: 9px 18px; font: inherit; font-weight: 600; color: #fff; background: #1d4ed8; border: 0; border-radius: 6px; cursor: pointer; }
-.alert { padding: 10px 14px; border-radius: 6px; }
-.alert-error { color: #991b1b; background: #fee2e2; }
-.alert-success { color: #065f46; background: #d1fae5; }
-.footer { padding: 20px; text-align: center; color: #4b5563; font-size: .9rem; }
+
+/* Thẻ chứa form nhập liệu (thêm/sửa, đăng ký...): thu gọn và căn giữa,
+   các ô nhập trải đều hết chiều rộng của thẻ */
+.card:has(> form[method="POST"]) {
+    max-width: 820px;
+    margin-left: auto;
+    margin-right: auto;
+}
+
+.footer { padding: 24px; text-align: center; color: var(--muted); font-size: .9rem; }
+
+/* ---------- Thông báo ---------- */
+.alert {
+    margin: 0 0 18px;
+    padding: 12px 16px;
+    border-radius: 8px;
+    border-left: 4px solid currentColor;
+}
+.alert p { margin: 2px 0; }
+.alert-error   { color: var(--danger);  background: var(--danger-bg); }
+.alert-success { color: var(--success); background: var(--success-bg); }
+
+/* ---------- Nút bấm ---------- */
+button,
+.btn {
+    display: inline-block;
+    padding: 9px 20px;
+    font: inherit;
+    font-weight: 600;
+    color: var(--white);
+    background: var(--primary);
+    border: 1px solid var(--primary);
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background .15s;
+}
+button:hover,
+.btn:hover { background: var(--primary-dark); text-decoration: none; }
+
+/* Nút bị khóa (disabled): xám, không đổi màu khi rê chuột, con trỏ hình cấm */
+button:disabled,
+button:disabled:hover {
+    color: #9ca3af;
+    background: #e5e7eb;
+    border-color: #e5e7eb;
+    cursor: not-allowed;
+}
+
+/* Link "Quay lại", "Xóa lọc" đứng cạnh nút */
+button + a { margin-left: 14px; }
+
+/* ---------- Form nhập liệu (POST) ---------- */
+form label {
+    display: block;
+    margin-bottom: 16px;
+    font-weight: 600;
+}
+
+input[type="text"],
+input[type="email"],
+input[type="password"],
+input[type="number"],
+select,
+textarea {
+    display: block;
+    width: 100%;
+    margin-top: 6px;
+    padding: 9px 12px;
+    font: inherit;
+    font-weight: 400;
+    color: var(--text);
+    background: var(--white);
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    transition: border-color .15s, box-shadow .15s;
+}
+input:focus,
+select:focus,
+textarea:focus {
+    outline: none;
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px var(--primary-light);
+}
+textarea { resize: vertical; min-height: 80px; }
+
+input[type="file"] { display: block; margin-top: 6px; font-weight: 400; }
+
+form small { display: block; margin-top: 4px; color: var(--muted); font-weight: 400; }
+
+/* Nhóm 4 lựa chọn A–D */
+fieldset {
+    margin: 0 0 20px;
+    padding: 14px 18px 4px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+}
+legend { padding: 0 6px; font-weight: 600; }
+fieldset label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+fieldset input[type="text"] { margin-top: 0; flex: 1; }
+input[type="radio"],
+input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--primary); }
+
+audio { vertical-align: middle; max-width: 100%; }
+img { max-width: 100%; border-radius: 6px; }
+
+/* ---------- Form tìm kiếm / lọc (GET): xếp thành 1 hàng ---------- */
+form[method="GET"],
+form[method="get"] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 18px;
+    padding: 14px;
+    background: #f8fafc;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+}
+form[method="GET"] input[type="text"],
+form[method="get"] input[type="text"] { flex: 1 1 260px; max-width: none; margin: 0; }
+form[method="GET"] select,
+form[method="get"] select { width: auto; max-width: none; margin: 0; }
+form[method="GET"] button + a,
+form[method="get"] button + a { margin-left: 4px; }
+
+/* ---------- Bảng danh sách ---------- */
+table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: .94rem;
+}
+thead th {
+    padding: 11px 12px;
+    text-align: left;
+    white-space: nowrap;        /* tiêu đề cột không bị xuống dòng */
+    color: #334155;
+    background: #f1f5f9;
+    border-bottom: 2px solid var(--border);
+}
+tbody td {
+    padding: 10px 12px;
+    vertical-align: middle;
+    white-space: nowrap;        /* tên người, email... nằm trên 1 dòng */
+    border-bottom: 1px solid var(--border);
+}
+tbody tr:nth-child(even) { background: #fafafa; }
+tbody tr:hover { background: #eff6ff; }
+
+/* Cột thao tác (cột cuối): link + nút nằm cùng 1 hàng */
+tbody td:last-child { white-space: nowrap; width: 1%; }   /* cột thao tác chỉ rộng vừa đủ */
+
+/* Ô chứa đoạn chữ dài (nội dung câu hỏi...): cho phép xuống dòng để bảng vừa khung */
+td.col-text { white-space: normal; min-width: 220px; }
+tbody td:last-child a { margin-right: 10px; }
+td form { display: inline-block; margin: 0; }
+
+/* Nút nhỏ trong bảng (Khóa, Ẩn...) */
+td button {
+    padding: 4px 12px;
+    font-size: .85rem;
+    font-weight: 600;
+    color: var(--danger);
+    background: var(--white);
+    border: 1px solid #fca5a5;
+    border-radius: 6px;
+}
+td button:hover { color: var(--white); background: var(--danger); border-color: var(--danger); }
+
+/* ---------- Danh sách chức năng ở trang chính ---------- */
+.card > ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 14px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.card > ul li a {
+    display: block;
+    padding: 18px 20px;
+    font-weight: 600;
+    color: var(--primary-dark);
+    background: var(--primary-light);
+    border: 1px solid #bfdbfe;
+    border-radius: 10px;
+    transition: transform .15s, box-shadow .15s;
+}
+.card > ul li a:hover {
+    text-decoration: none;
+    transform: translateY(-2px);
+    box-shadow: 0 6px 14px rgba(30, 64, 175, .15);
+}
+
+/* ---------- Màn hình nhỏ (điện thoại) ---------- */
+@media (max-width: 640px) {
+    .topbar { padding: 10px 16px; }
+    .container { padding: 0 12px; margin-top: 16px; }
+    .card { padding: 18px 16px; }
+}

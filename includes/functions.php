@@ -43,3 +43,34 @@
     function is_valid_email(string $email): bool{
         return filter_var($email, FILTER_VALIDATE_EMAIL) !== false;
     }
+
+    function upload_file(string $field, string $folder, array $allowedExt, int $maxBytes): array{
+        $file = $_FILES[$field] ?? null;
+        
+        // Không chọn file: không phải lỗi
+        if($file === null || $file['error'] === UPLOAD_ERR_NO_FILE){
+            return ['path' => null, 'error' => ''];
+        }
+
+        if($file['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($file['tmp_name'])){
+            return ['path' => null, 'error' => 'Tải file lên thất bại.'];
+        }
+
+        if($file['size'] > $maxBytes){
+            return ['path' => null, 'error' => 'File vượt quá dung lượng cho phép.'];
+        }
+
+        $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
+        if(!in_array($ext, $allowedExt , true)){
+            return ['path' => null, 'error' => 'Định dạng file không được phép.'];
+        }
+
+        $newName = bin2hex(random_bytes(8)) . '.' . $ext;
+        $relative = 'uploads/' . $folder . '/' . $newName;
+
+        if(!move_uploaded_file($file['tmp_name'], __DIR__ . '/../' . $relative)){
+            return ['path' => null, 'error' => 'Không lưu được file lên máy chủ.'];
+        }
+
+        return ['path' => $relative, 'error' => ''];
+    }

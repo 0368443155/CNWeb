@@ -45,11 +45,11 @@
         $types .= 's';
     }
 
-    $sql = 'SELECT q.id, q.skill, q.content, q.audio_path, q.image_path, u.full_name AS author
+    $sql = 'SELECT q.id, q.skill, q.part, q.group_key, q.content, q.audio_path, q.image_path, u.full_name AS author
             FROM questions q
             JOIN users u ON u.id = q.created_by
             WHERE ' . implode(' AND ', $where) . '
-            ORDER BY q.id DESC';
+            ORDER BY q.skill, q.part, q.group_key, q.id';
 
     $stmt = mysqli_prepare($conn, $sql);
     if($params !== []){
@@ -87,6 +87,8 @@
                 <tr>
                     <th>ID</th>
                     <th>Kỹ năng</th>
+                    <th>Part</th>
+                    <th>Nhóm</th>
                     <th>Nội dung</th>
                     <th>Tệp đính kèm</th>
                     <th>Người tạo</th>
@@ -98,7 +100,9 @@
                     <tr>
                         <td><?= e($qu['id']) ?></td>
                         <td><?= e($skillNames[$qu['skill']] ?? $qu['skill']) ?></td>
-                        <td><?= e(mb_strimwidth($qu['content'], 0, 80, '...')) ?></td>
+                        <td><?= e($qu['part']) ?></td>
+                        <td><?= e($qu['group_key'] ?? '-') ?></td>
+                        <td class="col-text"><?= e(mb_strimwidth($qu['content'], 0, 80, '...')) ?></td>
                         <td>
                             <?= $qu['audio_path'] !== null ? 'Audio' : '' ?>
                             <?= $qu['image_path'] !== null ? 'Ảnh' : '' ?>
