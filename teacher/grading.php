@@ -10,6 +10,14 @@ $skillNames = [
     'speaking' => 'Nói',
 ];
 
+// 4 tiêu chí chấm, mỗi tiêu chí 0 – 2,5 điểm (tổng 10)
+$criteria = [
+    'score_task'         => 'Hoàn thành yêu cầu',
+    'score_organization' => 'Tổ chức ý',
+    'score_vocabulary'   => 'Từ vựng',
+    'score_grammar'      => 'Ngữ pháp',
+];
+
 $submissionId = (int) get_str('submission_id');
 $skill        = get_str('skill');
 $isGrading    = $submissionId > 0 && isset($skillNames[$skill]);
@@ -55,49 +63,73 @@ if ($isGrading) {
     $answers = mysqli_fetch_all(mysqli_stmt_get_result($stmt), MYSQLI_ASSOC);
 
     // 3) Điểm đã chấm trước đó (nếu có) để điền sẵn vào form
-    $sql  = 'SELECT total_score, comment FROM grades WHERE submission_id = ? AND skill = ?';
+    $sql  = 'SELECT score_task, score_organization, score_vocabulary, score_grammar, total_score, comment
+             FROM grades WHERE submission_id = ? AND skill = ?';
     $stmt = mysqli_prepare($conn, $sql);
     mysqli_stmt_bind_param($stmt, 'is', $submissionId, $skill);
     mysqli_stmt_execute($stmt);
     $oldGrade = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt));
 
-    $grade = ['score' => '', 'comment' => ''];
+    $grade = [
+        'score_task'         => '',
+        'score_organization' => '',
+        'score_vocabulary'   => '',
+        'score_grammar'      => '',
+        'comment'            => '',
+    ];
     if ($oldGrade !== null) {
-        $grade['score']   = (string) (float) $oldGrade['total_score'];   // 7.50 -> "7.5"
+        foreach ($criteria as $key => $label) {
+            $grade[$key] = (string) (float) $oldGrade[$key];   // 2.50 -> "2.5"
+        }
         $grade['comment'] = (string) $oldGrade['comment'];
     }
 
     // 4) Lưu điểm
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-        $grade['score']   = post_str('score');
+        $scores = [];
+        foreach ($criteria as $key => $label) {
+            $grade[$key] = post_str($key);
+            $raw         = str_replace(',', '.', $grade[$key]);   // cho phép gõ 2,5
+
+            if ($raw === '' || !is_numeric($raw)) {
+                $errors[] = $label . ': vui lòng nhập điểm là số.';
+                continue;
+            }
+            $value = (float) $raw;
+            if ($value < 0 || $value > 2.5) {
+                $errors[] = $label . ': điểm phải từ 0 đến 2,5.';
+                continue;
+            }
+            $scores[$key] = $value;
+        }
         $grade['comment'] = post_str('comment');
 
-        $raw = str_replace(',', '.', $grade['score']);   // cho phép gõ 7,5
-        if ($raw === '' || !is_numeric($raw)) {
-            $errors[] = 'Vui lòng nhập điểm là số.';
-        } elseif ((float) $raw < 0 || (float) $raw > 10) {
-            $errors[] = 'Điểm phải từ 0 đến 10.';
-        }
-
         if ($errors === []) {
-            $score    = (float) $raw;
+            $total    = array_sum($scores);   // tổng 4 tiêu chí, tối đa 10
             $comment  = $grade['comment'] === '' ? null : $grade['comment'];
             $graderId = (int) $_SESSION['user_id'];
 
             // Chấm lần đầu thì thêm mới, chấm lại thì cập nhật (UNIQUE submission_id + skill)
-            $sql  = 'INSERT INTO grades (submission_id, skill, grader_id, total_score, comment, graded_at)
-                     VALUES (?, ?, ?, ?, ?, NOW())
+            $sql  = 'INSERT INTO grades (submission_id, skill, grader_id, score_task, score_organization,
+                                         score_vocabulary, score_grammar, total_score, comment, graded_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
                      ON DUPLICATE KEY UPDATE
-                         grader_id   = VALUES(grader_id),
-                         total_score = VALUES(total_score),
-                         comment     = VALUES(comment),
-                         graded_at   = NOW()';
+                         grader_id          = VALUES(grader_id),
+                         score_task         = VALUES(score_task),
+                         score_organization = VALUES(score_organization),
+                         score_vocabulary   = VALUES(score_vocabulary),
+                         score_grammar      = VALUES(score_grammar),
+                         total_score        = VALUES(total_score),
+                         comment            = VALUES(comment),
+                         graded_at          = NOW()';
             $stmt = mysqli_prepare($conn, $sql);
-            mysqli_stmt_bind_param($stmt, 'isids', $submissionId, $skill, $graderId, $score, $comment);
+            mysqli_stmt_bind_param($stmt, 'isiddddds', $submissionId, $skill, $graderId,
+                $scores['score_task'], $scores['score_organization'],
+                $scores['score_vocabulary'], $scores['score_grammar'], $total, $comment);
             mysqli_stmt_execute($stmt);
 
             set_flash('success', 'Đã lưu điểm ' . $skillNames[$skill] . ' cho ' . $submission['full_name']
-                . ': ' . (float) $score . '/10.');
+                . ': ' . $total . '/10.');
             redirect('teacher/grading.php');
         }
     }
@@ -164,7 +196,7 @@ require __DIR__ . '/../includes/header.php';
     </div>
 
     <div class="card">
-        <h2>Điểm <?= e($skillNames[$skill]) ?></h2>
+        <h2>Điểm <?= e($skillNames[$skill]) ?> (mỗi tiêu chí 0 – 2,5, tổng 10)</h2>
 
         <?php if ($errors !== []): ?>
             <div class="alert alert-error">
@@ -175,10 +207,12 @@ require __DIR__ . '/../includes/header.php';
         <?php endif; ?>
 
         <form method="POST" action="">
-            <label>Điểm (thang 10)
-                <input type="number" name="score" min="0" max="10" step="0.25"
-                       value="<?= e($grade['score']) ?>" placeholder="Ví dụ: 7.5">
-            </label>
+            <?php foreach ($criteria as $key => $label): ?>
+                <label><?= e($label) ?>
+                    <input type="number" name="<?= e($key) ?>" min="0" max="2.5" step="0.25"
+                           value="<?= e($grade[$key]) ?>">
+                </label>
+            <?php endforeach; ?>
             <label>Nhận xét
                 <textarea name="comment" rows="4"><?= e($grade['comment']) ?></textarea>
             </label>
