@@ -63,6 +63,27 @@ function dem_so_tu(string $text): int
     return $words ? count($words) : 0;
 }
 
+function dao_dap_an(array $dsDapAn, int $submissionId, int $questionId): array
+{
+    $tam = [];
+    foreach ($dsDapAn as $opt) {
+        $khoa = md5($submissionId . '-' . $questionId . '-' . $opt['id']);
+        $tam[$khoa] = $opt;
+    }
+    ksort($tam);
+
+    $nhan = ['A', 'B', 'C', 'D', 'E', 'F'];
+    $ketQua = [];
+    $i = 0;
+    foreach ($tam as $opt) {
+        $opt['display_label'] = $nhan[$i] ?? $opt['option_label'];
+        $ketQua[] = $opt;
+        $i++;
+    }
+
+    return $ketQua;
+}
+
 // Nộp bài và tự động chấm điểm Nghe, Đọc
 function cham_trac_nghiem(mysqli $conn, int $submissionId): void
 {

@@ -59,11 +59,12 @@ $sessionIds = array_map('intval', array_column($sessionList, 'id'));
 
 // Giá trị ban đầu của form tạo ca
 $form = [
-    'exam_id'      => 0,
-    'session_name' => '',
-    'room_name'    => '',
-    'start_time'   => '',
-    'end_time'     => '',
+    'exam_id'         => 0,
+    'session_name'    => '',
+    'room_name'       => '',
+    'start_time'      => '',
+    'end_time'        => '',
+    'shuffle_options' => 1,
 ];
 $selected = [];
 $errors   = [];
@@ -85,11 +86,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($action === 'create') {
         // Form 1: tạo ca thi mới 
-        $form['exam_id']      = (int) post_str('exam_id');
-        $form['session_name'] = post_str('session_name');
-        $form['room_name']    = post_str('room_name');
-        $form['start_time']   = post_str('start_time');
-        $form['end_time']     = post_str('end_time');
+        $form['exam_id']         = (int) post_str('exam_id');
+        $form['session_name']    = post_str('session_name');
+        $form['room_name']       = post_str('room_name');
+        $form['start_time']      = post_str('start_time');
+        $form['end_time']        = post_str('end_time');
+        $form['shuffle_options'] = isset($_POST['shuffle_options']) ? 1 : 0;
 
         if (!in_array($form['exam_id'], $examIds, true)) {
             $errors[] = 'Vui lòng chọn đề thi.';
@@ -113,11 +115,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             mysqli_begin_transaction($conn);
             try {
-                $sql  = 'INSERT INTO exam_sessions (exam_id, session_name, room_name, start_time, end_time)
-                         VALUES (?, ?, ?, ?, ?)';
+                $sql  = 'INSERT INTO exam_sessions (exam_id, session_name, room_name, start_time, end_time, shuffle_options)
+                         VALUES (?, ?, ?, ?, ?, ?)';
                 $stmt = mysqli_prepare($conn, $sql);
-                mysqli_stmt_bind_param($stmt, 'issss', $form['exam_id'], $form['session_name'],
-                    $roomName, $startSql, $endSql);
+                mysqli_stmt_bind_param($stmt, 'issssi', $form['exam_id'], $form['session_name'],
+                    $roomName, $startSql, $endSql, $form['shuffle_options']);
                 mysqli_stmt_execute($stmt);
                 $sessionId = mysqli_insert_id($conn);
 
@@ -157,6 +159,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $errors[] = 'Không gán được thí sinh, vui lòng thử lại.';
             }
         }
+    } elseif ($action === 'toggle_shuffle') {
+        $sessionId = (int) post_str('session_id');
+        if (!in_array($sessionId, $sessionIds, true)) {
+            $errors[] = 'Ca thi không hợp lệ.';
+        } else {
+            $sql  = 'UPDATE exam_sessions SET shuffle_options = IF(shuffle_options = 1, 0, 1) WHERE id = ?';
+            $stmt = mysqli_prepare($conn, $sql);
+            mysqli_stmt_bind_param($stmt, 'i', $sessionId);
+            mysqli_stmt_execute($stmt);
+
+            set_flash('success', 'Đã cập nhật đảo đáp án cho ca thi.');
+            redirect('teacher/sessions.php');
+        }
     }
 }
 
@@ -173,12 +188,12 @@ function get_session_status(string $start, string $end): string{
 }
 
 // Danh sách ca thi kèm tên đề và số thí sinh
-$sql = 'SELECT s.id, s.session_name, s.room_name, s.start_time, s.end_time,
+$sql = 'SELECT s.id, s.session_name, s.room_name, s.start_time, s.end_time, s.shuffle_options,
                e.title AS exam_title, COUNT(r.id) AS total
         FROM exam_sessions s
         JOIN exams e ON e.id = s.exam_id
         LEFT JOIN registrations r ON r.session_id = s.id
-        GROUP BY s.id, s.session_name, s.room_name, s.start_time, s.end_time, e.title
+        GROUP BY s.id, s.session_name, s.room_name, s.start_time, s.end_time, s.shuffle_options, e.title
         ORDER BY s.start_time DESC';
 $sessions = mysqli_fetch_all(mysqli_query($conn, $sql), MYSQLI_ASSOC);
 
@@ -209,6 +224,7 @@ require __DIR__ . '/../includes/header.php';
                     <th>Giờ mở</th>
                     <th>Giờ đóng</th>
                     <th>Thí sinh</th>
+                    <th>Đảo đáp án</th>
                     <th>Trạng thái</th>
                 </tr>
             </thead>
@@ -222,6 +238,17 @@ require __DIR__ . '/../includes/header.php';
                         <td><?= e((new DateTime($s['start_time']))->format('d/m/Y H:i')) ?></td>
                         <td><?= e((new DateTime($s['end_time']))->format('d/m/Y H:i')) ?></td>
                         <td><?= e($s['total']) ?></td>
+                        <td>
+                            <?php $dangBat = (int) $s['shuffle_options'] === 1; ?>
+                            <?= $dangBat ? 'Có' : 'Không' ?>
+                            <form method="POST" action="" style="display:inline; margin-left:6px;">
+                                <input type="hidden" name="action" value="toggle_shuffle">
+                                <input type="hidden" name="session_id" value="<?= e($s['id']) ?>">
+                                <button type="submit" style="padding:2px 8px; font-size:12px;">
+                                    <?= $dangBat ? 'Tắt' : 'Bật' ?>
+                                </button>
+                            </form>
+                        </td>
                         <td><?= e(get_session_status($s['start_time'], $s['end_time'])) ?></td>
                     </tr>
                 <?php endforeach; ?>
@@ -256,6 +283,10 @@ require __DIR__ . '/../includes/header.php';
         </label>
         <label>Giờ đóng
             <input type="datetime-local" name="end_time" value="<?= e($form['end_time']) ?>">
+        </label>
+        <label style="display:flex; align-items:center; gap:8px; font-weight:400;">
+            <input type="checkbox" name="shuffle_options" value="1" <?= $form['shuffle_options'] === 1 ? 'checked' : '' ?>>
+            Đảo ngẫu nhiên đáp án trắc nghiệm (A/B/C/D) theo từng thí sinh
         </label>
 
         <fieldset style="max-height: 260px; overflow: auto;">

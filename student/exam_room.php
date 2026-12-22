@@ -14,7 +14,8 @@ if ($sessionId <= 0) {
 
 // 1. Kiểm tra thí sinh có thuộc ca thi này không
 $sqlReg = "SELECT r.id AS registration_id, r.exam_code,
-                  es.id AS session_id, es.exam_id, es.session_name, es.room_name, es.start_time, es.end_time,
+                  es.id AS session_id, es.exam_id, es.session_name, es.room_name,
+                  es.start_time, es.end_time, es.shuffle_options,
                   e.title AS exam_title, e.duration_minutes
            FROM registrations r
            JOIN exam_sessions es ON es.id = r.session_id
@@ -106,6 +107,12 @@ while ($opt = mysqli_fetch_assoc($resOpt)) {
     $phuongAn[(int) $opt['question_id']][] = $opt;
 }
 
+if ((int) $caThi['shuffle_options'] === 1) {
+    foreach ($phuongAn as $qId => $dsOpt) {
+        $phuongAn[$qId] = dao_dap_an($dsOpt, $submissionId, (int) $qId);
+    }
+}
+
 // Lấy câu trả lời thí sinh đã lưu trước đó
 $daLuu = [];
 $stmtAns = mysqli_prepare($conn, 'SELECT * FROM submission_answers WHERE submission_id = ?');
@@ -139,7 +146,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             foreach ($dapAnGui as $qId => $optId) {
                 $qId = (int) $qId;
                 $optId = (int) $optId;
-                if (isset($dsCauTheoId[$qId]) && $dsCauTheoId[$qId]['skill'] === $kyNang && $optId > 0) {
+
+                $hopLe = false;
+                foreach ($phuongAn[$qId] ?? [] as $opt) {
+                    if ((int) $opt['id'] === $optId) {
+                        $hopLe = true;
+                        break;
+                    }
+                }
+
+                if (isset($dsCauTheoId[$qId]) && $dsCauTheoId[$qId]['skill'] === $kyNang && $hopLe) {
                     mysqli_stmt_bind_param($stmtSave, 'iii', $submissionId, $qId, $optId);
                     mysqli_stmt_execute($stmtSave);
                     $dem++;
@@ -257,14 +273,15 @@ require __DIR__ . '/../includes/header.php';
 
                 if ($audio !== '' && !in_array($audio, $audioDaHien, true)):
                     $audioDaHien[] = $audio;
+                    $chiSoAudio = count($audioDaHien);
             ?>
-                <div class="box">
+                <div class="box hop-nghe">
                     <?php if (is_file(__DIR__ . '/../' . $audio)): ?>
                         <div class="hang">
-                            <button type="button" id="btn-phat-nghe" class="btn" data-key="luot_nghe_<?= $submissionId ?>">Phát bài nghe</button>
-                            <span id="trang-thai-nghe" class="ghi-chu">Lượt nghe: 0/2</span>
+                            <button type="button" class="btn btn-phat-nghe" data-key="luot_nghe_<?= $submissionId ?>_<?= $chiSoAudio ?>">Phát bài nghe #<?= $chiSoAudio ?></button>
+                            <span class="ghi-chu trang-thai-nghe">Lượt nghe: 0/2</span>
                         </div>
-                        <audio id="audio-nghe" preload="metadata" style="width: 100%; margin-top: 8px;">
+                        <audio class="audio-nghe" preload="metadata" style="width: 100%; margin-top: 8px;">
                             <source src="<?= e(app_url($audio)) ?>">
                         </audio>
                     <?php else: ?>
@@ -278,7 +295,7 @@ require __DIR__ . '/../includes/header.php';
                 <?php foreach ($phuongAn[$qId] ?? [] as $opt): ?>
                     <label class="lua-chon">
                         <input type="radio" name="answers[<?= $qId ?>]" value="<?= (int) $opt['id'] ?>" <?= $chonCu === (int) $opt['id'] ? 'checked' : '' ?>>
-                        <strong><?= e($opt['option_label']) ?>.</strong> <?= e($opt['option_text']) ?>
+                        <strong><?= e($opt['display_label'] ?? $opt['option_label']) ?>.</strong> <?= e($opt['option_text']) ?>
                     </label>
                 <?php endforeach; ?>
             </div>
@@ -312,7 +329,7 @@ require __DIR__ . '/../includes/header.php';
                 <?php foreach ($phuongAn[$qId] ?? [] as $opt): ?>
                     <label class="lua-chon">
                         <input type="radio" name="answers[<?= $qId ?>]" value="<?= (int) $opt['id'] ?>" <?= $chonCu === (int) $opt['id'] ? 'checked' : '' ?>>
-                        <strong><?= e($opt['option_label']) ?>.</strong> <?= e($opt['option_text']) ?>
+                        <strong><?= e($opt['display_label'] ?? $opt['option_label']) ?>.</strong> <?= e($opt['option_text']) ?>
                     </label>
                 <?php endforeach; ?>
             </div>
@@ -371,19 +388,19 @@ require __DIR__ . '/../includes/header.php';
                     </div>
                 <?php endif; ?>
 
-                <div class="box">
+                <div class="box hop-noi">
                     <p style="margin-top: 0;"><strong>Ghi âm trực tiếp bằng micro:</strong></p>
                     <div class="hang">
-                        <button type="button" id="btn-ghi-am" class="btn">Bắt đầu ghi âm</button>
-                        <button type="button" id="btn-dung" class="btn btn-do" disabled>Dừng ghi âm</button>
+                        <button type="button" class="btn btn-ghi-am">Bắt đầu ghi âm</button>
+                        <button type="button" class="btn btn-do btn-dung" disabled>Dừng ghi âm</button>
                     </div>
-                    <p id="trang-thai-ghi" class="ghi-chu">Chưa ghi âm.</p>
-                    <audio id="nghe-lai" controls style="width: 100%; display: none;"></audio>
+                    <p class="ghi-chu trang-thai-ghi">Chưa ghi âm.</p>
+                    <audio class="nghe-lai" controls style="width: 100%; display: none;"></audio>
                 </div>
 
                 <label>
                     Hoặc chọn file ghi âm dự phòng (.webm, .mp3, .wav, .ogg - tối đa 20MB)
-                    <input type="file" id="file-noi" name="speaking_audio" accept=".webm,.mp3,.wav,.ogg,.m4a,audio/*">
+                    <input type="file" class="file-noi" name="speaking_audio" accept=".webm,.mp3,.wav,.ogg,.m4a,audio/*">
                 </label>
 
                 <button type="submit" class="btn btn-xanh">Lưu bài Nói</button>

@@ -35,11 +35,13 @@ if (dongHo) {
   }, 1000);
 }
 
-var btnPhatNghe = document.getElementById('btn-phat-nghe');
-var audioNghe = document.getElementById('audio-nghe');
-var trangThaiNghe = document.getElementById('trang-thai-nghe');
+function caiDatHopNghe(hop) {
+  var btnPhatNghe = hop.querySelector('.btn-phat-nghe');
+  var audioNghe = hop.querySelector('.audio-nghe');
+  var trangThaiNghe = hop.querySelector('.trang-thai-nghe');
 
-if (btnPhatNghe && audioNghe && trangThaiNghe) {
+  if (!btnPhatNghe || !audioNghe || !trangThaiNghe) return;
+
   var khoaLuu = btnPhatNghe.getAttribute('data-key') || 'luot_nghe';
   var soLuot = parseInt(localStorage.getItem(khoaLuu) || '0', 10);
 
@@ -70,6 +72,11 @@ if (btnPhatNghe && audioNghe && trangThaiNghe) {
   };
 }
 
+var dsHopNghe = document.querySelectorAll('.hop-nghe');
+for (var i = 0; i < dsHopNghe.length; i++) {
+  caiDatHopNghe(dsHopNghe[i]);
+}
+
 var oViet = document.getElementById('o-viet');
 var demTu = document.getElementById('dem-tu');
 
@@ -90,13 +97,15 @@ if (oViet && demTu) {
   capNhatSoTu();
 }
 
-var btnGhiAm = document.getElementById('btn-ghi-am');
-var btnDung = document.getElementById('btn-dung');
-var trangThaiGhi = document.getElementById('trang-thai-ghi');
-var ngheLai = document.getElementById('nghe-lai');
-var fileNoi = document.getElementById('file-noi');
+function caiDatFormNoi(formNoi) {
+  var btnGhiAm = formNoi.querySelector('.btn-ghi-am');
+  var btnDung = formNoi.querySelector('.btn-dung');
+  var trangThaiGhi = formNoi.querySelector('.trang-thai-ghi');
+  var ngheLai = formNoi.querySelector('.nghe-lai');
+  var fileNoi = formNoi.querySelector('.file-noi');
 
-if (btnGhiAm && btnDung && trangThaiGhi) {
+  if (!btnGhiAm || !btnDung || !trangThaiGhi) return;
+
   var mediaRecorder = null;
   var streamMicro = null;
   var doanAmThanh = [];
@@ -148,4 +157,9 @@ if (btnGhiAm && btnDung && trangThaiGhi) {
       mediaRecorder.stop();
     }
   };
+}
+
+var dsFormNoi = document.querySelectorAll('form.cau-hoi');
+for (var j = 0; j < dsFormNoi.length; j++) {
+  caiDatFormNoi(dsFormNoi[j]);
 }
