@@ -1,0 +1,60 @@
+/* CSS bổ sung đơn giản cho trang chủ, bảng và phòng thi */
+.card { margin-bottom: 16px; }
+.card h2, .card h3 { margin-top: 0; }
+
+form label { display: block; margin-bottom: 10px; font-weight: 600; }
+form input[type="text"],
+form input[type="email"],
+form input[type="password"],
+form input[type="file"],
+form select,
+form textarea {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 8px;
+  font: inherit;
+  font-weight: 400;
+  border: 1px solid #9ca3af;
+  border-radius: 4px;
+}
+
+form button[type="submit"],
+.btn {
+  display: inline-block;
+  padding: 8px 14px;
+  font: inherit;
+  font-weight: 600;
+  color: #fff;
+  background: #1d4ed8;
+  border: 0;
+  border-radius: 4px;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.btn-xanh { background: #047857; }
+.btn-do { background: #b91c1c; }
+.btn-phu { background: #fff; color: #1d4ed8; border: 1px solid #1d4ed8; }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.bang { width: 100%; border-collapse: collapse; margin-top: 10px; background: #fff; }
+.bang th, .bang td { border: 1px solid #d1d5db; padding: 8px 10px; text-align: left; }
+.bang th { background: #f3f4f6; }
+
+.hang { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.box { border: 1px solid #d1d5db; background: #f9fafb; padding: 12px; border-radius: 6px; margin-bottom: 14px; }
+
+/* Phòng thi */
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.tab { padding: 8px 14px; background: #fff; border: 1px solid #d1d5db; border-radius: 4px; text-decoration: none; color: #1f2937; font-weight: 600; }
+.tab.active { background: #1d4ed8; color: #fff; border-color: #1d4ed8; }
+
+.dong-ho { font-size: 22px; font-weight: bold; color: #1e3a8a; }
+.dong-ho.sap-het { color: #b91c1c; }
+
+.cau-hoi { border: 1px solid #e5e7eb; padding: 12px; margin-bottom: 12px; border-radius: 6px; }
+.lua-chon { font-weight: 400; display: block; margin: 6px 0; cursor: pointer; }
+.lua-chon input { width: auto; display: inline; margin-right: 6px; }
+.doan-van { background: #f9fafb; border-left: 4px solid #1d4ed8; padding: 12px; margin-bottom: 14px; white-space: pre-line; }
+.ghi-chu { color: #4b5563; font-size: 0.92rem; }
