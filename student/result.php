@@ -102,8 +102,6 @@ require __DIR__ . '/../includes/header.php';
                 <td>
                     <?php if (isset($diemTuLuan['writing'])): ?>
                         <?php $w = $diemTuLuan['writing']; ?>
-                        Hoàn thành: <?= e($w['score_task']) ?> | Tổ chức: <?= e($w['score_organization']) ?> |
-                        Từ vựng: <?= e($w['score_vocabulary']) ?> | Ngữ pháp: <?= e($w['score_grammar']) ?><br>
                         Nhận xét: <?= e($w['comment'] ?: 'Không có') ?>
                     <?php else: ?>
                         Đang chờ giảng viên chấm
@@ -122,8 +120,6 @@ require __DIR__ . '/../includes/header.php';
                 <td>
                     <?php if (isset($diemTuLuan['speaking'])): ?>
                         <?php $sp = $diemTuLuan['speaking']; ?>
-                        Hoàn thành: <?= e($sp['score_task']) ?> | Tổ chức: <?= e($sp['score_organization']) ?> |
-                        Từ vựng: <?= e($sp['score_vocabulary']) ?> | Ngữ pháp: <?= e($sp['score_grammar']) ?><br>
                         Nhận xét: <?= e($sp['comment'] ?: 'Không có') ?>
                     <?php else: ?>
                         Đang chờ giảng viên chấm

@@ -18,6 +18,12 @@ function post_str(string $key): string
     return is_string($value) ? trim($value) : '';
 }
 
+function get_str(string $key): string
+{
+    $value = $_GET[$key] ?? '';
+    return is_string($value) ? trim($value) : '';
+}
+
 function old(string $key, string $default = ''): string
 {
     if (isset($_POST[$key])) {
@@ -34,18 +40,6 @@ function set_flash(string $type, string $message): void
     $_SESSION['flash'] = ['type' => $type, 'message' => $message];
 }
 
-<<<<<<< HEAD
-    function get_str(string $key): string{
-        $value = $_GET[$key] ?? '';
-        return is_string($value) ? trim($value) : '';
-    }
-
-    function old(string $key, string $default = ''): string{
-        if(isset($_POST[$key])){
-            $value = post_str($key);
-        }else{
-            $value = $default;
-=======
 function get_flash(): ?array
 {
     $flash = $_SESSION['flash'] ?? null;
@@ -109,7 +103,29 @@ function cham_trac_nghiem(mysqli $conn, int $submissionId): void
             $listeningScore = (float) $r['diem'];
         } elseif ($r['skill'] === 'reading') {
             $readingScore = (float) $r['diem'];
->>>>>>> origin/main
+        }
+    }
+
+    // Quy về thang 10: điểm câu đúng / tổng điểm các câu của kỹ năng đó trong đề x 10
+    // (đề tự động có 35 câu Nghe, 40 câu Đọc, mỗi câu 1 điểm)
+    $sqlTotal = "SELECT q.skill, SUM(eq.points) AS tong
+                 FROM exam_questions eq
+                 JOIN questions q ON q.id = eq.question_id
+                 WHERE eq.exam_id = ? AND q.skill IN ('listening', 'reading')
+                 GROUP BY q.skill";
+    $stmtTotal = mysqli_prepare($conn, $sqlTotal);
+    mysqli_stmt_bind_param($stmtTotal, 'i', $examId);
+    mysqli_stmt_execute($stmtTotal);
+    $resTotal = mysqli_stmt_get_result($stmtTotal);
+    while ($t = mysqli_fetch_assoc($resTotal)) {
+        $tong = (float) $t['tong'];
+        if ($tong <= 0) {
+            continue;
+        }
+        if ($t['skill'] === 'listening') {
+            $listeningScore = round($listeningScore / $tong * 10, 2);
+        } else {
+            $readingScore = round($readingScore / $tong * 10, 2);
         }
     }
 
@@ -136,42 +152,6 @@ function luu_file_noi(array $file, int $submissionId, int $questionId): array
         return ['ok' => false, 'loi' => 'Upload file thất bại, vui lòng thử lại.'];
     }
 
-<<<<<<< HEAD
-    function is_valid_email(string $email): bool{
-        return filter_var($email, FILTER_VALIDATE_EMAIL) !== false;
-    }
-
-    function upload_file(string $field, string $folder, array $allowedExt, int $maxBytes): array{
-        $file = $_FILES[$field] ?? null;
-        
-        // Không chọn file: không phải lỗi
-        if($file === null || $file['error'] === UPLOAD_ERR_NO_FILE){
-            return ['path' => null, 'error' => ''];
-        }
-
-        if($file['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($file['tmp_name'])){
-            return ['path' => null, 'error' => 'Tải file lên thất bại.'];
-        }
-
-        if($file['size'] > $maxBytes){
-            return ['path' => null, 'error' => 'File vượt quá dung lượng cho phép.'];
-        }
-
-        $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
-        if(!in_array($ext, $allowedExt , true)){
-            return ['path' => null, 'error' => 'Định dạng file không được phép.'];
-        }
-
-        $newName = bin2hex(random_bytes(8)) . '.' . $ext;
-        $relative = 'uploads/' . $folder . '/' . $newName;
-
-        if(!move_uploaded_file($file['tmp_name'], __DIR__ . '/../' . $relative)){
-            return ['path' => null, 'error' => 'Không lưu được file lên máy chủ.'];
-        }
-
-        return ['path' => $relative, 'error' => ''];
-    }
-=======
     if ($file['size'] > 20 * 1024 * 1024) {
         return ['ok' => false, 'loi' => 'File ghi âm không được vượt quá 20MB.'];
     }
@@ -196,4 +176,39 @@ function luu_file_noi(array $file, int $submissionId, int $questionId): array
 
     return ['ok' => true, 'path' => 'uploads/speaking/' . $tenFile];
 }
->>>>>>> origin/main
+
+/**
+ * Nhận 1 file upload, kiểm tra rồi lưu vào uploads/<thư mục>/ với tên ngẫu nhiên.
+ * Trả về ['path' => đường dẫn tương đối hoặc null, 'error' => thông báo lỗi hoặc ''].
+ */
+function upload_file(string $field, string $folder, array $allowedExt, int $maxBytes): array
+{
+    $file = $_FILES[$field] ?? null;
+
+    // Không chọn file: không phải lỗi
+    if ($file === null || $file['error'] === UPLOAD_ERR_NO_FILE) {
+        return ['path' => null, 'error' => ''];
+    }
+
+    if ($file['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($file['tmp_name'])) {
+        return ['path' => null, 'error' => 'Tải file lên thất bại.'];
+    }
+
+    if ($file['size'] > $maxBytes) {
+        return ['path' => null, 'error' => 'File vượt quá dung lượng cho phép.'];
+    }
+
+    $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
+    if (!in_array($ext, $allowedExt, true)) {
+        return ['path' => null, 'error' => 'Định dạng file không được phép.'];
+    }
+
+    $newName  = bin2hex(random_bytes(8)) . '.' . $ext;
+    $relative = 'uploads/' . $folder . '/' . $newName;
+
+    if (!move_uploaded_file($file['tmp_name'], __DIR__ . '/../' . $relative)) {
+        return ['path' => null, 'error' => 'Không lưu được file lên máy chủ.'];
+    }
+
+    return ['path' => $relative, 'error' => ''];
+}

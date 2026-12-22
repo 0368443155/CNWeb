@@ -71,6 +71,8 @@ CREATE TABLE `users` (
 CREATE TABLE `questions` (
   `id`           INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `skill`        ENUM('listening','reading','writing','speaking') NOT NULL,
+  `part`         TINYINT UNSIGNED NOT NULL DEFAULT 1,
+  `group_key`    VARCHAR(50)  NULL DEFAULT NULL,
   `content`      TEXT         NOT NULL,
   `passage_text` MEDIUMTEXT   NULL DEFAULT NULL,
   `audio_path`   VARCHAR(255) NULL DEFAULT NULL,
@@ -80,6 +82,7 @@ CREATE TABLE `questions` (
   `is_active`    TINYINT(1)   NOT NULL DEFAULT 1,
   PRIMARY KEY (`id`),
   KEY `idx_questions_skill` (`skill`),
+  KEY `idx_questions_skill_part` (`skill`, `part`),
   KEY `idx_questions_created_by` (`created_by`),
   CONSTRAINT `fk_questions_created_by`
     FOREIGN KEY (`created_by`) REFERENCES `users` (`id`)

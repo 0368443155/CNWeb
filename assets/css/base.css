@@ -238,7 +238,8 @@ td.col-text { white-space: normal; min-width: 220px; }
 tbody td:last-child a { margin-right: 10px; }
 td form { display: inline-block; margin: 0; }
 
-/* Nút nhỏ trong bảng (Khóa, Ẩn...) */
+/* Nút nhỏ trong bảng (Khóa, Ẩn...) – viết cụ thể để không bị style.css ghi đè */
+table td form button[type="submit"],
 td button {
     padding: 4px 12px;
     font-size: .85rem;
@@ -248,6 +249,7 @@ td button {
     border: 1px solid #fca5a5;
     border-radius: 6px;
 }
+table td form button[type="submit"]:hover,
 td button:hover { color: var(--white); background: var(--danger); border-color: var(--danger); }
 
 /* ---------- Danh sách chức năng ở trang chính ---------- */
